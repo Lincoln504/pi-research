@@ -21,15 +21,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`read` is removed from researcher sessions.** It had no job in a web-research session and
   was the residual surface of the advisory; the confined `grep` is the local-file tool now
   (`src/tools/index.ts`, `src/prompts/researcher.md`).
+- **A run whose every recorded failure was a provider-capacity failure now stops with the
+  capacity-specific message, not the generic "no source material" text** (#23). When the final
+  zero-report guard fires and every recorded failure is a rate limit or an exhausted in-flight
+  budget, it now raises the capacity stop error, which tells the user to wait and retry rather
+  than mis-attributing a supply outage to the topic or the model (`src/orchestration/deep-research-orchestrator.ts`,
+  `src/orchestration/session-state.ts`).
 
 ### Changed
 
+- **`SINGLE_RESEARCHER` now defaults to `true`.** Research at every depth now runs one
+  sequential, cache-friendly researcher by default (one growing, fully-cached context where
+  each turn re-reads the prior context as a cache hit), at the cost of serial latency and a
+  larger single context. Level 1 (Normal) was already always single; Level 2 (Deep) and
+  Level 3 (Ultra) now follow the same default. Set `PI_RESEARCH_SINGLE_RESEARCHER=false`
+  to restore the parallel-team behaviour (`src/config.ts`, `docs/CONFIGURATION.md`).
 - **pi host SDK 1.4.0 → 1.5.0** (`@earendil-works/pi-coding-agent`, `pi-ai`, `pi-tui` and their
   lockstep siblings; the peer range `>=0.99.0 <2` is unchanged). 1.5.0 moves tool-argument
   validation to `@earendil-works/pi-schema` and stops re-exporting TypeBox from pi-ai, so the
   `TSchema`/`Type` imports now come from `typebox` directly; a private `getExtensionPathKey`
   is added to the host ResourceLoader and recorded as an internal helper
   (`src/core/pi-version.ts`, `src/core/llm/llm-utils.ts`).
+- **The "NO SUBAGENTS" prompt rule is rescoped to how research is done, not which session does
+  it** (#24). The blanket "NEVER invoke `subagent`" wording ranked above an explicit user
+  request to run the research in a separate session; it now says to use the `research` tool
+  (not manually coordinated agents) and carves out an explicit user request for a separate
+  session, which runs its own `research` tool (`src/prompts/research-tool-usage.md`).
+- **Dependency bumps.** `@huggingface/transformers` 4.3.1 → 4.3.2, `camoufox` 0.5.8 → 0.5.9
+  (its browser pin moves to official 158.0.1 beta.41, so the browser is re-downloaded on first
+  run after the bump), `undici` → 8.12.4, `@typescript-eslint/*` 8.72.0 → 8.72.2, `eslint`
+  10.13.0 → 10.14.0, `vitest` → 5.1.0. `@lancedb/lancedb` stays at 0.40.0: 0.41.0's native
+  binary segfaults (SIGBUS) the knowledge-store tests on this toolchain, so it is held back
+  until the ABI is reconciled.
 
 ## [1.7.24] - 2026-10-30
 

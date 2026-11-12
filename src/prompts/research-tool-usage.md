@@ -2,11 +2,10 @@
 
 **For any web/internet research questions, use the `research` tool.**
 
-**CRITICAL: NO SUBAGENTS OR EXTERNAL DELEGATION**
-- Use ONLY the `research` tool for internet investigations.
-- NEVER invoke `subagent`, delegate to other agents, or use any manual delegation system.
-- The `research` tool has its own internal research system that handles all coordination.
-- Do NOT try to "parallelize" by using subagents — the `research` tool handles its own internal parallelization via its own coordinator and concurrent researcher agents.
+**CRITICAL: RESEARCH RUNS THROUGH THE `research` TOOL**
+- Use the `research` tool for internet investigations. Do not replace it with manually coordinated agents — the tool has its own internal research system (a coordinator plus concurrent researchers) that handles all coordination and parallelization.
+- Do NOT try to "parallelize" by spawning subagents around it — the `research` tool already parallelizes internally via its own coordinator and researcher agents.
+- If the user explicitly asks for the research to be done in a separate session, delegate it there; that session runs its own `research` tool. This rule governs *how* research is done (with the tool), not *which session* does it.
 
 The `research` tool (from pi-research extension) is your tool for web/internet research.
 

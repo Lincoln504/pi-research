@@ -42,9 +42,10 @@ export const ConfigSchema = Type.Object({
    * Run research with a SINGLE sequential researcher that carries all the queries, instead
    * of a team of parallel researchers. One session doing all the work keeps one growing,
    * fully-cached context (each turn re-reads the prior context as a cache hit), at the cost
-   * of serial latency and a larger single context. Default: false (parallel team).
+   * of serial latency and a larger single context. Default: true (single, cache-friendly
+   * researcher at every depth; Level 1 is always single regardless of this flag).
    */
-  SINGLE_RESEARCHER: Type.Boolean({ default: false }),
+  SINGLE_RESEARCHER: Type.Boolean({ default: true }),
   /** Target depth for recursive research (default: 1, range: 0-3; 0 = quick mode, requires QUICK_RESEARCH) */
   DEFAULT_RESEARCH_DEPTH: Type.Number({ minimum: 0, maximum: 3, default: 1 }),
   /** Opt-in gate for depth-0 (quick mode) research. When false (default), depth 0 is invisible to the agent-facing tool and any depth-0 default resolves to 1 — upstream behavior. When true, agents can pass depth: 0 and DEFAULT_RESEARCH_DEPTH=0 is honored. */

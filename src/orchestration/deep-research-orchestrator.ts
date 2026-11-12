@@ -597,6 +597,14 @@ export class DeepResearchOrchestrator {
       const hasReports = synthesisCheckService.hasReports(researchId);
       const failedIds = getFailedResearchers(this.options.sessionId, researchId);
       if (!hasReports && failedIds.length > 0) {
+          // Every recorded failure was a provider-capacity failure (a rate limit or an
+          // exhausted in-flight budget): the topic is researchable, the upstream was not
+          // serving. Use the capacity-specific stop message, which tells the user to wait
+          // and retry rather than to change models — the generic "no source material" text
+          // would mis-attribute a supply outage to the topic or the model.
+          if (hasOnlyCapacityFailures(this.options.sessionId, researchId)) {
+            throw createResearchStopError(this.options.sessionId, researchId);
+          }
           const reasons = getResearcherFailureReasons(this.options.sessionId, researchId);
           const causes = failedIds
             .map((id) => `researcher ${id}: ${reasons[id] ?? 'no usable report'}`)

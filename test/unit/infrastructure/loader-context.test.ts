@@ -81,7 +81,7 @@ describe('CJS loader context (pi transform pipeline)', () => {
   it('isBrowserAvailable reports an installed browser from the CJS bundle', async () => {
     // Build the exact installed layout in the sandboxed unit HOME: the compat
     // flag plus the paired build (pin from browser-pin.json: official
-    // 156.0.1 beta.36). The directory hash is not part of the pin match.
+    // 158.0.1 beta.41). The directory hash is not part of the pin match.
     await bundleToCjs(path.join(repoRoot, 'src/infrastructure/browser/config.ts'), path.join(bundleDir, 'config.cjs'));
     const mod = require(path.join(bundleDir, 'config.cjs')) as {
       isBrowserAvailable: () => boolean;
@@ -96,12 +96,12 @@ describe('CJS loader context (pi transform pipeline)', () => {
     fs.rmSync(cacheDir, { recursive: true, force: true });
     fs.mkdirSync(path.join(cacheDir, 'browsers', 'official'), { recursive: true });
     fs.writeFileSync(path.join(cacheDir, '.0.5_FLAG'), '');
-    const installDir = path.join(cacheDir, 'browsers', 'official', '156.0.1-beta.36-00000000');
+    const installDir = path.join(cacheDir, 'browsers', 'official', '158.0.1-beta.41-00000000');
     fs.mkdirSync(installDir, { recursive: true });
     // listInstalls() requires a version.json per install dir (the real
     // camoufox fetch writes it); a bare directory is skipped, as the library
     // skips one too.
-    fs.writeFileSync(path.join(installDir, 'version.json'), JSON.stringify({ version: '156.0.1', build: 'beta.36' }));
+    fs.writeFileSync(path.join(installDir, 'version.json'), JSON.stringify({ version: '158.0.1', build: 'beta.41' }));
 
     // Pre-fix: false (import.meta.resolve threw in the CJS bundle).
     expect(mod.isBrowserAvailable()).toBe(true);
