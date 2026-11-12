@@ -1,22 +1,9 @@
-import type { IHealthRegistryService } from '../core/interfaces/health-check-interfaces.ts';
+import type { IHealthRegistryService, SystemHealth, HealthCheckStatus } from '../core/interfaces/health-check-interfaces.ts';
 import { ServiceLifecycle } from '../core/service-registry.ts';
 import { ServiceNames } from '../core/interfaces/service-names.ts';
 import { logger } from '../logger.ts';
 
-export interface HealthCheckStatus {
-  component: string;
-  healthy: boolean;
-  durationMs: number;
-  error?: string;
-  diagnostic?: Record<string, unknown>;
-  timestamp: string;
-}
-
-export interface SystemHealth {
-  status: 'healthy' | 'degraded' | 'unhealthy';
-  components: HealthCheckStatus[];
-  timestamp: string;
-}
+export { SystemHealth, HealthCheckStatus } from '../core/interfaces/health-check-interfaces.ts';
 
 export type HealthCheckFn = (options?: { force?: boolean }) => Promise<{ healthy: boolean; error?: string; diagnostic?: Record<string, unknown> }>;
 

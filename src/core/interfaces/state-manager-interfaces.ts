@@ -3,7 +3,7 @@
  */
 
 import type { IService } from '../service-registry.ts';
-import type { SingletonState, StateMetrics } from '../../infrastructure/types/state-types.ts';
+import type { SingletonState, StateMetrics } from '../../types/state-types.ts';
 
 /**
  * State manager service interface

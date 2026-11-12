@@ -3,7 +3,27 @@
  */
 
 import type { IService } from '../service-registry.ts';
-import type { SystemHealth } from '../../healthcheck/registry.ts';
+
+/**
+ * Per-component health status, as reported by a single check.
+ */
+export interface HealthCheckStatus {
+  component: string;
+  healthy: boolean;
+  durationMs: number;
+  error?: string;
+  diagnostic?: Record<string, unknown>;
+  timestamp: string;
+}
+
+/**
+ * Aggregate system health across every registered component.
+ */
+export interface SystemHealth {
+  status: 'healthy' | 'degraded' | 'unhealthy';
+  components: HealthCheckStatus[];
+  timestamp: string;
+}
 
 /**
  * Health check registry interface

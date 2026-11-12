@@ -139,7 +139,7 @@ module.exports = {
       from: {
         orphan: true,
         pathNot: [
-          '\\.d\\.ts$',
+          '\\.d\\.(ts|mts|cts)$',
           '(^|/)tsconfig',
           '(^|/)vitest',
           '(^|/)eslint',
