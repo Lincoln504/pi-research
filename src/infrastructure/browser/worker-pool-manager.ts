@@ -82,8 +82,8 @@ export class WorkerPoolManager implements IService {
     readonly name = ServiceNames.WORKER_POOL_MANAGER;
     lifecycle = ServiceLifecycle.UNINITIALIZED;
 
-    private pool: any | null = null;
-    private poolInitializationPromise: Promise<any> | null = null;
+    private pool: FixedClusterPool | null = null;
+    private poolInitializationPromise: Promise<FixedClusterPool> | null = null;
     private currentWorkerCount: number | null = null;
     /** Per-worker task concurrency the LIVE pool was built with. Baked into
      *  poolifier's tasksQueueOptions at construction and not changeable after, so a
@@ -149,7 +149,7 @@ export class WorkerPoolManager implements IService {
      * Ensure the pool is initialized with the current config.
      * Recreates the pool if the worker count has changed.
      */
-    async ensurePool(config?: Config): Promise<any> {
+    async ensurePool(config?: Config): Promise<FixedClusterPool> {
         const maxWorkers = getMaxWorkers(config);
 
         // Fast-fail if a shutdown is in progress — the caller should retry after
@@ -379,7 +379,7 @@ export class WorkerPoolManager implements IService {
                     // a concurrent path may already have moved on.
                     if (this.pool === built) this.pool = null;
                     this.poolEpoch++; // intentional destroy: silence the dying pool's exit events
-                    await built.destroy().catch((err: any) => logger.debug('Swallowed pool destroy error:', err));
+                    await built.destroy().catch((err: unknown) => logger.debug('Swallowed pool destroy error:', err));
                     throw new Error('Worker pool is shutting down');
                 }
 
@@ -414,7 +414,7 @@ export class WorkerPoolManager implements IService {
     /**
      * Get the current pool instance.
      */
-    getPool(): any | null {
+    getPool(): FixedClusterPool | null {
         return this.pool;
     }
 

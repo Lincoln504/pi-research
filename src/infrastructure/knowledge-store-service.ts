@@ -23,7 +23,7 @@ import {
   getModelChunkConfig as getKnowledgeModelChunkConfig,
 } from '../knowledge/index.ts';
 import { getEmbedder, clearEmbeddingInstance } from './embedding/embedding-factory.ts';
-import { getConfig } from '../config.ts';
+import { getConfig, type Config } from '../config.ts';
 import { isNativeStackUnavailableError } from '../knowledge/embedder-utils.ts';
 import { probeKnowledgeStoreAvailability } from '../knowledge/availability.ts';
 
@@ -66,7 +66,7 @@ export class KnowledgeStoreService implements IKnowledgeStoreService {
   // two would race to close/null each other's components.
   private _disposalPromise: Promise<void> | null = null;
 
-  async initialize(ctx?: any): Promise<void> {
+  async initialize(ctx?: unknown): Promise<void> {
     // A dispose() in flight must settle before anything below inspects
     // lifecycle or decides what to do — while() (not if()) because a newer
     // disposal can start again during the await (mirrors the
@@ -75,6 +75,9 @@ export class KnowledgeStoreService implements IKnowledgeStoreService {
       await this._disposalPromise;
     }
 
+    // Structural view of the init context: the service consumes only these two
+    // fields, and the caller's ctx (a pi host context) is wider.
+    const initCtx = ctx as { cwd?: string; config?: Config } | undefined;
     // Only an EXPLICIT ctx.cwd may re-scope the store. The lazy callers
     // (getStore/getEmbedder/getWriterQueue) call initialize() with no ctx — they
     // must NOT flip the scope. Resolving the missing cwd to process.cwd() here was
@@ -83,7 +86,7 @@ export class KnowledgeStoreService implements IKnowledgeStoreService {
     // disposed the correctly-scoped store and rebuilt it against process.cwd(),
     // so reads/writes silently scoped to the wrong workspace. Falling back to the
     // already-resolved this._cwd keeps the scope stable across lazy calls.
-    const newCwd = ctx?.cwd || this._cwd;
+    const newCwd = initCtx?.cwd || this._cwd;
 
     // If already settled for this cwd, return early — UNLESS the live Knowledge Mode has changed
     // since we initialized (via /research-config), in which case re-initialize so the change
@@ -92,7 +95,7 @@ export class KnowledgeStoreService implements IKnowledgeStoreService {
     //  - INITIALIZED and mode != the built mode        : project↔global re-scope, or enabled→'none'.
     // A native-unavailable DISABLED ('native') stays memoized — retrying is futile on that platform.
     if ((this.lifecycle === ServiceLifecycle.INITIALIZED || this.lifecycle === ServiceLifecycle.DISABLED) && this._cwd === newCwd) {
-      const liveConfig = ctx?.config || getConfig(this._cwd);
+      const liveConfig = initCtx?.config || getConfig(this._cwd);
       const liveMode: string = liveConfig.KNOWLEDGE_STORE_MODE;
       // Retrieval strategy ('vector' hybrid / 'bm25' lexical) participates in the same
       // live-change detection: a /research-config switch must re-scope the store onto
@@ -107,14 +110,14 @@ export class KnowledgeStoreService implements IKnowledgeStoreService {
         this.lifecycle === ServiceLifecycle.DISABLED && this._disabledReason === 'mode' && liveMode !== 'none';
       const modeChanged =
         this.lifecycle === ServiceLifecycle.INITIALIZED &&
-        ctx?.config !== undefined &&
+        initCtx?.config !== undefined &&
         this._initializedMode !== undefined &&
-        this._initializedMode !== ctx.config.KNOWLEDGE_STORE_MODE;
+        this._initializedMode !== initCtx.config.KNOWLEDGE_STORE_MODE;
       const retrievalChanged =
         this.lifecycle === ServiceLifecycle.INITIALIZED &&
-        ctx?.config !== undefined &&
+        initCtx?.config !== undefined &&
         this._initializedRetrieval !== undefined &&
-        this._initializedRetrieval !== ctx.config.KNOWLEDGE_STORE_RETRIEVAL;
+        this._initializedRetrieval !== initCtx.config.KNOWLEDGE_STORE_RETRIEVAL;
       if (!reviveFromMode && !modeChanged && !retrievalChanged) {
         return;
       }
@@ -178,10 +181,10 @@ export class KnowledgeStoreService implements IKnowledgeStoreService {
         // Prefer an explicit ctx.cwd; otherwise keep the cwd already resolved on this
         // service (defaults to process.cwd() on a never-initialized instance). This
         // mirrors the newCwd resolution above so a lazy getStore() never re-scopes.
-        this._cwd = ctx?.cwd || this._cwd;
+        this._cwd = initCtx?.cwd || this._cwd;
         // Prefer a caller-resolved config (the SDK/CLI/tool seed ctx.config with the
         // interface-resolved overlay); else load this directory's config.
-        const config = ctx?.config || getConfig(this._cwd);
+        const config = initCtx?.config || getConfig(this._cwd);
         // Record the mode this build reflects so a later runtime mode change is detected above.
         this._initializedMode = config.KNOWLEDGE_STORE_MODE;
         this._initializedRetrieval = config.KNOWLEDGE_STORE_RETRIEVAL;

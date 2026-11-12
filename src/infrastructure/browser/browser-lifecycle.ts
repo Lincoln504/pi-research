@@ -35,8 +35,13 @@ export async function stopBrowserManager(): Promise<void> {
 
     if (instance instanceof BrowserTaskScheduler) {
       await instance.shutdown();
-    } else if (instance && typeof (instance as any).shutdown === 'function') {
-      await (instance as any).shutdown();
+    } else {
+      // A scheduler implementation other than BrowserTaskScheduler may still
+      // expose shutdown(); feature-detect it structurally.
+      const shutdown = (instance as { shutdown?: () => Promise<void> } | undefined)?.shutdown;
+      if (typeof shutdown === 'function') {
+        await shutdown();
+      }
     }
 
     // Clear all cached scheduler references
@@ -92,7 +97,7 @@ export async function waitForBrowserPoolIdle(maxWaitMs = 15000): Promise<void> {
         timeoutId = setTimeout(() => resolve('timeout'), remainingMs);
       });
       const pendingPromise = pendingShutdown.then(() => 'done' as const);
-      pendingPromise.catch((err: any) => logger.debug(`[BrowserLifecycle] Background pending shutdown rejection: ${err instanceof Error ? err.message : String(err)}`));
+      pendingPromise.catch((err: unknown) => logger.debug(`[BrowserLifecycle] Background pending shutdown rejection: ${err instanceof Error ? err.message : String(err)}`));
       const winner = await Promise.race([
         pendingPromise,
         timeoutPromise,

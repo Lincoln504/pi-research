@@ -4,6 +4,41 @@ import { logger } from '../logger.ts';
 import { stripTrailingLlmPunctuation } from './url-utils.ts';
 
 /**
+ * Extract the raw tool results (the content a researcher gathered) from a session.
+ *
+ * In the raw-scrape synthesis flow the researcher's report-writing turn is skipped: the
+ * synthesis corpus is the raw content the researcher gathered (its tool results), not a
+ * written report. This collects every non-error tool result's text content, labelled by
+ * tool name, in conversation order, so the synthesizer reads the source material directly.
+ *
+ * @param session - The agent session to read
+ * @returns The concatenated tool-result text, empty when there are none
+ */
+export function extractToolResults(session: AgentSession): string {
+  const parts: string[] = [];
+  for (const msg of session.messages) {
+    if (msg.role !== 'toolResult') continue;
+    const tr = msg as unknown as {
+      toolName?: string;
+      content?: Array<{ type?: string; text?: string }>;
+      isError?: boolean;
+    };
+    if (tr.isError) continue;
+    let text = (tr.content ?? [])
+      .map((c) => (c && c.type === 'text' ? String(c.text ?? '') : ''))
+      .join('');
+    // Strip the "Session URL Pool" footer: it is per-scrape sibling-routing metadata
+    // (URLs other researchers scraped), not content, and would be noise in the
+    // synthesis corpus. It is appended as `\n---\n## Session URL Pool\n...`.
+    text = text.replace(/\n-{3,}\n## Session URL Pool\n[\s\S]*$/, '').trimEnd();
+    if (text.trim()) {
+      parts.push(`### ${tr.toolName ?? 'tool'}\n${text}`);
+    }
+  }
+  return parts.join('\n\n');
+}
+
+/**
  * Text Utilities
  *
  * Shared text extraction and formatting functions.

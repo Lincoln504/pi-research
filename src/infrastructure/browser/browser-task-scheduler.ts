@@ -120,9 +120,9 @@ export class BrowserTaskScheduler implements IScheduler {
     private workerPoolManager: WorkerPoolManager | null = null;
     private server: BrowserServer | null = null;
     private priorityQueue: PriorityTaskQueue | null = null;
-    private leadershipTimer: any = null;
+    private leadershipTimer: NodeJS.Timeout | null = null;
     private leadershipMonitorStarted: boolean = false;
-    private idleTimer: any = null;
+    private idleTimer: NodeJS.Timeout | null = null;
     private consecutiveLeadershipMisses: number = 0;
     private readonly LEADERSHIP_CHECK_INTERVAL_MS: number = 5000;
     private readonly LEADERSHIP_MISS_THRESHOLD: number = 3;
@@ -318,7 +318,7 @@ export class BrowserTaskScheduler implements IScheduler {
         });
 
         logger.debug(`[BrowserTaskScheduler] Executing search: "${query}" (Timeout: ${timeoutMs}ms)`);
-        let result: any;
+        let result: { error?: string; results: SearchResult[] };
         // Settling the outer race must also release the task's queue claim: a task
         // still QUEUED when the caller is answered is cancelled before it consumes
         // a slot, and a RUNNING one frees its slot instead of keeping it (plus a
@@ -338,8 +338,10 @@ export class BrowserTaskScheduler implements IScheduler {
                     // when we settle. A listener that throws must not take the task down.
                     try { onTaskEvent?.('dispatched'); } catch { /* caller's guard, caller's problem */ }
                     try {
-                        return await executePoolTaskWithDeathBackstop(
-                            () => pool.execute({ type: 'search', query, queuedAt: startTime, taskTimeoutMs: timeoutMs }),
+                        return await executePoolTaskWithDeathBackstop<{ error?: string; results: SearchResult[] }>(
+                            // poolifier pools are Response = unknown by default; the worker
+                            // settles search tasks with this in-band shape.
+                            () => pool.execute({ type: 'search', query, queuedAt: startTime, taskTimeoutMs: timeoutMs }) as Promise<{ error?: string; results: SearchResult[] }>,
                             timeoutMs,
                             'Search',
                         );
@@ -441,7 +443,7 @@ export class BrowserTaskScheduler implements IScheduler {
             };
         });
 
-        let result: any;
+        let result: ScrapeResult;
         // See runSearch: outer settle releases the queue claim; the backstop bounds
         // a dead worker's never-settling execute().
         const settled = new AbortController();
@@ -454,8 +456,10 @@ export class BrowserTaskScheduler implements IScheduler {
                     // See runSearch: the caller's guard is armed on dispatch and disarmed on settle.
                     try { onTaskEvent?.('dispatched'); } catch { /* caller's guard, caller's problem */ }
                     try {
-                        return await executePoolTaskWithDeathBackstop(
-                            () => pool.execute({ type: 'scrape', url, queuedAt: startTime, taskTimeoutMs: timeoutMs }),
+                        return await executePoolTaskWithDeathBackstop<ScrapeResult>(
+                            // poolifier pools are Response = unknown by default; the worker
+                            // settles scrape tasks with the in-band ScrapeResult shape.
+                            () => pool.execute({ type: 'scrape', url, queuedAt: startTime, taskTimeoutMs: timeoutMs }) as Promise<ScrapeResult>,
                             timeoutMs,
                             'Scrape',
                         );
@@ -762,7 +766,7 @@ export class BrowserTaskScheduler implements IScheduler {
         if (this.workerPoolManager) {
             const pool = this.workerPoolManager.getPool();
             if (pool && pool.workerNodes) {
-                const workerPids = pool.workerNodes.map((n: any) => n.worker?.process?.pid).filter(Boolean);
+                const workerPids = pool.workerNodes.map((n: { worker?: { process?: { pid?: number } } }) => n.worker?.process?.pid).filter((pid): pid is number => pid !== undefined);
                 if (workerPids.length > 0) {
                     targetBrowserPids = await getBrowserPidsForWorkers(workerPids);
                 }

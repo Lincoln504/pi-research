@@ -21,6 +21,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { BrowserContext } from 'playwright-core';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -71,7 +72,7 @@ function makeEvictingHarness(opts: { apiStatus?: number; apiBody?: Buffer; apiTh
     mainFrame: () => mainFrame,
     context: () => ({ request: { get: apiGet } }),
   };
-  return { context: { newPage: async () => page }, page, bodySpy, apiGet };
+  return { context: { newPage: async () => page } as unknown as BrowserContext, page, bodySpy, apiGet };
 }
 
 /** Harness whose navigation turns into a download instead of a document. */
@@ -105,7 +106,7 @@ function makeDownloadHarness(opts: { filename?: string; bytes?: Buffer; failure?
     close: vi.fn(async () => {}),
     mainFrame: () => ({}),
   };
-  return { context: { newPage: async () => page }, page, deleteSpy, filePath };
+  return { context: { newPage: async () => page } as unknown as BrowserContext, page, deleteSpy, filePath };
 }
 
 describe('executeScrapeTask — evicted PDF body', () => {
@@ -151,7 +152,7 @@ describe('executeScrapeTask — evicted PDF body', () => {
     const controller = new AbortController();
     const page: any = await (context as any).newPage();
     page.context = () => ({ request: { get: () => new Promise(() => {}) } });
-    const started = executeScrapeTask({ newPage: async () => page }, 'https://evict.example.com/paper.pdf', controller.signal);
+    const started = executeScrapeTask({ newPage: async () => page } as unknown as BrowserContext, 'https://evict.example.com/paper.pdf', controller.signal);
     // Give the navigation and the body failure time to land, then abort.
     await new Promise(r => setTimeout(r, 20));
     controller.abort();
@@ -271,7 +272,7 @@ describe('executeScrapeTask — attachment-served PDF', () => {
       close: vi.fn(async () => {}), mainFrame: () => ({}),
     };
     await expect(
-      executeScrapeTask({ newPage: async () => page }, 'https://nope.example.com/x.pdf'),
+      executeScrapeTask({ newPage: async () => page } as unknown as BrowserContext, 'https://nope.example.com/x.pdf'),
     ).rejects.toThrow(/ERR_NAME_NOT_RESOLVED/);
   });
 });

@@ -6,8 +6,8 @@
  * repeated `(timer as any).unref()` pattern.
  */
 export function safeUnref(timer: NodeJS.Timeout | null | undefined): void {
-  if (timer && typeof (timer as any).unref === 'function') {
-    (timer as any).unref();
+  if (timer && typeof timer.unref === 'function') {
+    timer.unref();
   }
 }
 

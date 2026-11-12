@@ -11,6 +11,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import * as http from 'node:http';
 import { BrowserServer, getBrowserServerAuthSecret } from '../../../src/infrastructure/browser/browser-server.ts';
+import type { SearchResult, ScrapeResult } from '../../../src/web-research/types.ts';
 
 interface PostOutcome {
   status?: number;
@@ -56,8 +57,8 @@ describe('BrowserServer — headers-sent guard in the catch path', () => {
     // JSON.stringify(BigInt) throws — but only AFTER res.writeHead(200) has
     // already been called, which is exactly the partially-sent-response case.
     server = new BrowserServer({
-      onSearch: async () => ([{ big: 1n }] as any),
-      onScrape: async () => ({}),
+      onSearch: async () => ([{ big: 1n }] as unknown as SearchResult[]),
+      onScrape: async () => ({}) as unknown as ScrapeResult as unknown as ScrapeResult,
       onHealthCheck: async () => ({ success: true }),
     });
     const port = await server.start();
@@ -101,7 +102,7 @@ describe('BrowserServer — headers-sent guard in the catch path', () => {
   it('still returns a clean 500 when the handler fails before any header is sent', async () => {
     server = new BrowserServer({
       onSearch: async () => { throw new Error('boom\nsecret stack line'); },
-      onScrape: async () => ({}),
+      onScrape: async () => ({}) as unknown as ScrapeResult,
       onHealthCheck: async () => ({ success: true }),
     });
     const port = await server.start();
@@ -137,7 +138,7 @@ describe('BrowserServer — follower cancellation crosses the HTTP hop', () => {
           signal?.addEventListener('abort', () => resolve([]), { once: true });
         });
       },
-      onScrape: async () => ({}),
+      onScrape: async () => ({}) as unknown as ScrapeResult,
       onHealthCheck: async () => ({ success: true }),
     });
     const port = await server.start();
@@ -176,7 +177,7 @@ describe('BrowserServer — follower cancellation crosses the HTTP hop', () => {
         receivedSignal = signal;
         return [];
       },
-      onScrape: async () => ({}),
+      onScrape: async () => ({}) as unknown as ScrapeResult,
       onHealthCheck: async () => ({ success: true }),
     });
     const port = await server.start();
@@ -202,7 +203,7 @@ describe('BrowserServer — follower cancellation crosses the HTTP hop', () => {
     const started = new Promise<void>((r) => { healthcheckStarted = r; });
     server = new BrowserServer({
       onSearch: async () => ([]),
-      onScrape: async () => ({}),
+      onScrape: async () => ({}) as unknown as ScrapeResult,
       onHealthCheck: (signal?: AbortSignal) => {
         receivedSignal = signal;
         healthcheckStarted();

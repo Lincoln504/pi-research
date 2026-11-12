@@ -5,7 +5,7 @@
  * explicit parameters, configuration, and host context.
  */
 
-import { type Model } from '@earendil-works/pi-ai';
+import { type Api, type Model } from '@earendil-works/pi-ai';
 import { type ModelRegistry } from '@earendil-works/pi-coding-agent';
 import { getConfig } from '../../config.ts';
 import { logger } from '../../logger.ts';
@@ -24,9 +24,9 @@ export function resolveResearchModel(options: {
   modelRegistry: ModelRegistry;
   config?: import('../../config.ts').Config;
   modelId?: string;
-  hostModel?: Model<any>;
+  hostModel?: Model<Api>;
   cwd?: string;
-}): Model<any> {
+}): Model<Api> {
   const { modelRegistry, config, modelId, hostModel, cwd } = options;
   const activeConfig = config || getConfig(cwd);
 
@@ -38,12 +38,12 @@ export function resolveResearchModel(options: {
   const authedKeys = new Set(
     safeGetAvailable(modelRegistry).map((m) => `${m.provider}/${m.id}`)
   );
-  const matchById = (id: string): Model<any> | undefined => {
+  const matchById = (id: string): Model<Api> | undefined => {
     // Exact "provider/id" wins outright; otherwise prefer an authed same-id entry.
     const allModels = safeGetAll(modelRegistry);
     const exact = allModels.find((m) => `${m.provider}/${m.id}` === id);
-    if (exact) return exact as Model<any>;
-    const sameId = allModels.filter((m) => m.id === id) as Model<any>[];
+    if (exact) return exact;
+    const sameId = allModels.filter((m) => m.id === id);
     return sameId.find((m) => authedKeys.has(`${m.provider}/${m.id}`)) ?? sameId[0];
   };
 
@@ -51,7 +51,7 @@ export function resolveResearchModel(options: {
   if (modelId) {
     const found = matchById(modelId);
     if (found) {
-      return found as Model<any>;
+      return found;
     }
     logger.warn(`[ModelResolver] Explicit model '${modelId}' not found in registry; falling back.`);
   }
@@ -61,7 +61,7 @@ export function resolveResearchModel(options: {
     const target = activeConfig.RESEARCH_MODEL;
     const found = matchById(target);
     if (found) {
-      return found as Model<any>;
+      return found;
     }
     logger.warn(`[ModelResolver] RESEARCH_MODEL '${target}' not found in registry; falling back.`);
   }
@@ -77,14 +77,14 @@ export function resolveResearchModel(options: {
   //    of several authed providers to prefer).
   const available = safeGetAvailable(modelRegistry);
   if (available.length > 0) {
-    return pickPreferredAvailable(available, readModelsJsonProviderOrder()) as Model<any>;
+    return pickPreferredAvailable(available, readModelsJsonProviderOrder())!;
   }
 
   // 5. Last resort before failing: any known model at all (host may not expose
   //    getAvailable(), so an empty "available" set is not proof of "no models").
   const anyModel = safeGetAll(modelRegistry);
   if (anyModel.length > 0) {
-    return pickPreferredAvailable(anyModel, readModelsJsonProviderOrder()) as Model<any>;
+    return pickPreferredAvailable(anyModel, readModelsJsonProviderOrder())!;
   }
 
   throw new Error(buildNoModelAvailableMessage());
@@ -118,7 +118,7 @@ export function resolveResearchModel(options: {
  * DEFINITELY active" — a false negative is expected and fine for providers
  * outside these two cases, but a false positive would be a real bug.
  */
-export function isPromptCachingActiveForModel(model: Model<any> | undefined): boolean {
+export function isPromptCachingActiveForModel(model: Model<Api> | undefined): boolean {
   if (!model) return false;
   if (model.api === 'anthropic-messages') return true;
   if (model.api === 'openai-completions') {

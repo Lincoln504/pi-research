@@ -4,11 +4,12 @@
  * Handles execution of individual researchers
  */
 
+import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { ResearchMessage } from '../types/index.ts';
 import type { SystemResearchState } from './deep-research-types.ts';
 import { createResearcherSession } from './researcher.ts';
 import { registerScrapedLinks } from '../utils/shared-links.ts';
-import { ensureAssistantResponse } from '../utils/text-utils.ts';
+import { ensureAssistantResponse, extractToolResults } from '../utils/text-utils.ts';
 import { recordLlmUsage } from '../utils/llm-usage.ts';
 import { logger } from '../logger.ts';
 import { metrics } from '../utils/metrics.ts';
@@ -23,7 +24,7 @@ import { recordResearcherFailure, getSteeringMessages, shouldStopResearch } from
 import { isAbortSentinel, boundSessionAbort } from './abort-utils.ts';
 import type { RunResearcherOptions } from './orchestration-types.ts';
 import { search } from '../web-research/search.ts';
-import { RESEARCHER_DIGEST_SECTION } from '../utils/coverage-digest.ts';
+import { RESEARCHER_DIGEST_SECTION, splitCoverageDigest, buildFallbackDigest } from '../utils/coverage-digest.ts';
 import { isRateLimitError, isSpentAccountError, parseRetryAfterMs, rateLimitBackoffMs, RATE_LIMIT_TOTAL_WAIT_MAX_MS } from '../utils/provider-errors.ts';
 
 /**
@@ -423,7 +424,7 @@ export async function runResearcher(options: RunResearcherOptions): Promise<void
       try { fn(); } catch (err) { logger.debug('[ResearcherExecutor] Observer callback threw:', err); }
     };
 
-    const subscription = session.subscribe((event: any) => {
+    const subscription = session.subscribe((event: AgentSessionEvent) => {
       // Check for new steering messages periodically
       const now = Date.now();
       if (now - lastSteeringCheck > 500) {
@@ -439,7 +440,7 @@ export async function runResearcher(options: RunResearcherOptions): Promise<void
       }
 
       if (event.type === 'message_update') {
-        const ame = event.assistantMessageEvent as any;
+        const ame = event.assistantMessageEvent;
         if (ame?.type === 'start') {
           const inputTokens: number = ame.partial?.usage?.input ?? 0;
           if (inputTokens > 0) {
@@ -450,7 +451,7 @@ export async function runResearcher(options: RunResearcherOptions): Promise<void
         const msg = event.message as unknown as ResearchMessage;
         if (msg?.['role'] !== 'assistant') return;
 
-        const rawUsage = msg['usage'] as any;
+        const rawUsage = msg['usage'];
         if (rawUsage) {
           // Observer exceptions must not kill the researcher, so hand recordLlmUsage
           // a safeObserve-wrapped sink rather than the raw observer.
@@ -556,7 +557,17 @@ export async function runResearcher(options: RunResearcherOptions): Promise<void
       }
 
       const synthesisService = await getService<IResearchSynthesisService>(ServiceNames.RESEARCH_SYNTHESIS_SERVICE, ctx, container);
-      synthesisService.storeReport(researchId, `${round}.${id}`, responseText);
+      // Raw-scrape synthesis: the corpus is the researcher's raw tool results, not a written
+      // report. The digest is extracted from the researcher's final message (its coverage
+      // summary) and passed explicitly, since the raw tool results carry no embedded digest.
+      const report = extractToolResults(session);
+      // The digest comes from the researcher's final message. If the model emitted no clean
+      // digest, fall back to a clean digest built from the goal + scrape count (NOT
+      // deriveCoverageDigest, which reads the raw-scrape body as "Covered: <tool name>,
+      // Sources: 0" and misleads the router).
+      const { digest: rawDigest } = splitCoverageDigest(responseText);
+      const digest = rawDigest || buildFallbackDigest(researcherConfig.goal, successfulScrapeCount);
+      synthesisService.storeReport(researchId, `${round}.${id}`, report, digest);
 
       // Emit what was STORED, not what the model returned: storeReport splits the coverage
       // digest off the head of the report, and the SDK's `researcher_complete` event should
@@ -591,7 +602,12 @@ export async function runResearcher(options: RunResearcherOptions): Promise<void
         const ungrounded = scrapeEnabled && successfulScrapeCount === 0 && nonScrapeGroundingHits === 0 && historicalUrls.length === 0;
         if (partialResponse && partialResponse.trim().length > 50 && !ungrounded) {
           const synthesisService = await getService<IResearchSynthesisService>(ServiceNames.RESEARCH_SYNTHESIS_SERVICE, ctx, container);
-          synthesisService.storeReport(researchId, `${round}.${id}`, partialResponse + '\n\n---\n*WARNING: This report was truncated due to a timeout/error. Content may be incomplete.*');
+          // Raw-scrape salvage: the corpus is the raw tool results (with a truncation warning),
+          // and the digest comes from the partial final message.
+          const report = extractToolResults(session) + '\n\n---\n*WARNING: This report was truncated due to a timeout/error. Content may be incomplete.*';
+          const { digest: rawDigest } = splitCoverageDigest(partialResponse);
+          const digest = rawDigest || buildFallbackDigest(researcherConfig.goal, successfulScrapeCount);
+          synthesisService.storeReport(researchId, `${round}.${id}`, report, digest);
           logger.log(`[ResearcherExecutor] Researcher ${id} salvaged partial content (${partialResponse.length} chars) after error: ${errMsg}`);
           // As on the success path: emit the stored body, with the digest already split off.
           observer?.onResearcherComplete?.(id, synthesisService.getReport(researchId, `${round}.${id}`) ?? partialResponse);

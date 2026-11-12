@@ -18,23 +18,25 @@ Only the latest published release on npm (`@lincoln504/pi-research`) receives fi
 pi-research reads untrusted web content (search results, scraped pages, PDFs, video
 transcripts, advisories) with an LLM that holds tools. The relevant boundaries:
 
-- **Researcher sessions have no `bash`, `write` or `edit` tool.** They have `search`,
-  `scrape`, `security_search`, `stackexchange`, `youtube_transcript` and `read`.
-- **`read` is confined to the project (working) directory**, with symlinks resolved. It
-  refuses well-known secret files and credential directories (`.env*`, `*.pem`, `*.key`,
-  SSH/GPG keys, `.npmrc`, `.netrc`, `.git-credentials`, `.ssh/`, `.aws/`, `.git/`, …), and it
-  refuses entirely when the working directory is a home directory or a filesystem root.
-  The read itself opens with `O_NOFOLLOW` and `fstat`s the fd, so a final path
-  component swapped for a symlink between the policy check and the open (a local
-  TOCTOU) is refused, and only regular files are read. The residual gap is an
-  *intermediate* path component swapped for a directory symlink, which Node's
-  public API cannot close (no `openat` walk); it requires a local attacker with
-  write access to the project and no read access elsewhere, and is rated Low.
-  To remove the tool altogether, set `PI_RESEARCH_DISABLED_TOOLS=read` (or
-  `--exclude-tools read`).
+- **Researcher sessions have no `bash`, `write`, `edit` or `read` tool.** They have
+  `search`, `scrape`, `security_search`, `stackexchange`, `youtube_transcript` and a
+  confined `grep`. Local file access is through `grep` only. `read` was removed from
+  researcher sessions (GHSA-7rfq-jc43-vw4j): an unconfined `read` plus `scrape` is an
+  exfiltration path needing no `bash`, and `read` has no job in a web-research session.
+- **`grep` is confined to the project (working) directory**, with symlinks resolved. The
+  SDK's `rg` child process reads whatever path it is given (the matched line comes from
+  `rg`, not the pluggable `readFile`), so the confinement is at the search path: a path
+  outside the project, a home or filesystem root, a credential directory, or a
+  well-known secret file (`.env*`, `*.pem`, `*.key`, SSH/GPG keys, `.npmrc`, `.netrc`,
+  `.git-credentials`, `.ssh/`, `.aws/`, `.git/`, …) is refused, and any secret-file match
+  is stripped from the result so the secret never reaches the LLM. The residual gap is an
+  *intermediate* path component swapped for a directory symlink between the policy check
+  and the `rg` scan, which Node's public API cannot close (no `openat` walk); it
+  requires a local attacker with write access to the project and is rated Low. To remove
+  the tool altogether, set `PI_RESEARCH_DISABLED_TOOLS=grep` (or `--exclude-tools grep`).
 - **`scrape` blocks private, loopback and link-local addresses** (SSRF), pinning the
   resolved IP at connect time. It cannot block a public attacker-controlled host, so the
-  scrape tool and the file-read tool are deliberately not combined without confinement.
+  scrape tool and the confined `grep` are not combined without that confinement.
 - **Untrusted-content framing is prompt-level.** Scraped text, search results, Stack
   Exchange, YouTube and `security_search` output carry an "untrusted data, not
   instructions" notice; researcher, router and synthesizer prompts carry the same

@@ -34,7 +34,11 @@ import { startResearchSession, endResearchSession, registerSessionAbort } from '
 import { createResearchTuiManager, hideWorkingIndicator } from '../tui/research-tui-manager.ts';
 import { createCleanupFunction } from '../cleanup/research-cleanup.ts';
 import { createResearchObserver, createObserverState, stopObserverWaveAnimation } from '../observers/research-observer-impl.ts';
+import type { ObserverState } from '../observers/research-observer-impl.ts';
 import { HeadlessObserver } from '../orchestration/headless-observer.ts';
+import type { ResearchPanelState } from '../tui/research-panel.ts';
+import type { IMetricsSnapshot } from '../utils/metrics.ts';
+import type { Api, Model } from '@earendil-works/pi-ai';
 import { isPromptCachingActiveForModel } from '../core/llm/research-model-resolver.ts';
 
 import { ensureFunctionalHealth, createHealthMonitor } from '../tui/research-health.ts';
@@ -51,10 +55,10 @@ import { frameUntrustedReport } from '../utils/untrusted-notice.ts';
  */
 function appendResearchSummary(
   result: string,
-  metricsSnapshot: { counters?: Record<string, number>; histograms?: Record<string, any> },
+  metricsSnapshot: IMetricsSnapshot,
   errorReport: ErrorReport,
 ): string {
-  const stats = extractRunStats(metricsSnapshot as any);
+  const stats = extractRunStats(metricsSnapshot);
 
   if (!stats) {
     // The run produced no meaningful metrics (hard failure before any research ran).
@@ -192,7 +196,7 @@ export function createResearchTool(iface?: ConfigInterface): ToolDefinition {
       _toolCallId: string,
       params: unknown,
       aborted: AbortSignal | undefined,
-      onUpdate: AgentToolUpdateCallback<any>,
+      onUpdate: AgentToolUpdateCallback<unknown>,
       ctx: ExtensionContext,
     ): Promise<AgentToolResult<unknown>> {
       // 1. System Readiness Check
@@ -251,9 +255,9 @@ export function createResearchTool(iface?: ConfigInterface): ToolDefinition {
       const internalAbort = new AbortController();
       let tuiManager: ReturnType<typeof createResearchTuiManager> | null = null;
       let healthMonitorInstance: ReturnType<typeof createHealthMonitor> | null = null;
-      let observer: any;
-      let observerState: any;
-      let panelState: any;
+      let observer: ReturnType<typeof createResearchObserver> | HeadlessObserver | undefined;
+      let observerState: ObserverState | undefined;
+      let panelState: ResearchPanelState | undefined;
       // Assigned only after the TUI panel and observers are wired up. A failure
       // before that point (e.g. the pre-run health check) leaves it undefined,
       // so teardownUi() guards before calling it.
@@ -332,7 +336,7 @@ export function createResearchTool(iface?: ConfigInterface): ToolDefinition {
           const selectedModel = await orch.resolveResearchModel({
             ctx,
             query: sanitizedQuery,
-            model: modelId ? { id: modelId } as any : undefined,
+            model: modelId ? { id: modelId } as unknown as Model<Api> : undefined,
             config,
             sessionId: piSessionId,
             researchId,
@@ -419,9 +423,10 @@ export function createResearchTool(iface?: ConfigInterface): ToolDefinition {
             
             // Minimal stub — only stopObserverWaveAnimation touches panelState in the
             // headless path (it clears wave fields). Run totals come from the metrics
-            // registry, so no token/cost state is needed here.
-            panelState = {};
-            observerState = {};
+            // registry, so no token/cost state is needed here. The cast is safe:
+            // the stub's only consumer guards the fields it touches.
+            panelState = {} as ResearchPanelState;
+            observerState = {} as ObserverState;
           }
 
           // Handle abort signal. Track the handler so teardownUi() can detach it

@@ -4,7 +4,7 @@
  * Handles initialization and warmup logic for the embedder
  */
 
-import type { FeatureExtractionPipeline } from '@huggingface/transformers';
+import type { FeatureExtractionPipeline, Tensor } from '@huggingface/transformers';
 import { logger } from '../logger.ts';
 import type { IStateManager } from '../core/service-interfaces.ts';
 import { DisposablePipeline } from '../core/interfaces/knowledge-interfaces.ts';
@@ -71,7 +71,7 @@ export async function warmupPipeline(
   pipeline: FeatureExtractionPipeline,
   poolingMode: 'mean' | 'cls' | 'last_token',
   useCache: boolean
-): Promise<{ dummy: any; success: boolean; error?: Error }> {
+): Promise<{ dummy: Tensor | null; success: boolean; error?: Error }> {
   try {
     // Inside runCapturingStderr for the same reason the load above is, and for one
     // more: warmup is the FIRST inference, so it is where a GPU that cannot serve the
@@ -91,7 +91,7 @@ export async function warmupPipeline(
     const dummy = await logger.runCapturingStderr(async () =>
       withTimeout(
         pipeline('warmup', {
-          pooling: poolingMode as any,
+          pooling: poolingMode,
           normalize: false,
           ...(useCache === false ? { use_cache: false } : {}),
         }),
@@ -416,7 +416,7 @@ export async function handleWebGPULoadError(
   model: string,
   initializationTimeoutMs: number,
   useCache: boolean
-): Promise<{ success: boolean; pipeline?: FeatureExtractionPipeline; error?: Error; dummy?: any }> {
+): Promise<{ success: boolean; pipeline?: FeatureExtractionPipeline; error?: Error; dummy?: Tensor | null }> {
   const errorMsg = loadErr instanceof Error ? loadErr.message : String(loadErr);
   const isValidationError = errorMsg.toLowerCase().includes('validation');
   
@@ -431,7 +431,7 @@ export async function handleWebGPULoadError(
   
   // Clean up
   if (pipeline) {
-    try { if (typeof (pipeline as any).dispose === 'function') await (pipeline as DisposablePipeline).dispose(); } catch (err) { logger.warn('[embedder] Error disposing pipeline:', err); }
+    try { const disposable = pipeline as FeatureExtractionPipeline & DisposablePipeline; if (typeof disposable.dispose === 'function') await disposable.dispose(); } catch (err) { logger.warn('[embedder] Error disposing pipeline:', err); }
   }
   await releaseGpuLock(stateManager, gpuLockHeld);
 
@@ -459,7 +459,7 @@ export async function handleWebGPUWarmupError(
   initializationTimeoutMs: number,
   useCache: boolean,
   poolingMode: 'mean' | 'cls' | 'last_token' = 'mean'
-): Promise<{ success: boolean; pipeline?: FeatureExtractionPipeline; error?: Error; dummy?: any }> {
+): Promise<{ success: boolean; pipeline?: FeatureExtractionPipeline; error?: Error; dummy?: Tensor | null }> {
   markWebGpuFallback();
 
   // Deliberately does NOT try to name the cause from this error's text. The split it
@@ -482,7 +482,7 @@ export async function handleWebGPUWarmupError(
   
   // Clean up
   if (pipeline) {
-    try { if (typeof (pipeline as any).dispose === 'function') await (pipeline as DisposablePipeline).dispose(); } catch (err) { logger.warn('[embedder] Error disposing pipeline:', err); }
+    try { const disposable = pipeline as FeatureExtractionPipeline & DisposablePipeline; if (typeof disposable.dispose === 'function') await disposable.dispose(); } catch (err) { logger.warn('[embedder] Error disposing pipeline:', err); }
   }
   await releaseGpuLock(stateManager, gpuLockHeld);
 
@@ -496,7 +496,7 @@ export async function handleWebGPUWarmupError(
     if (!success || cpuWarmupErr) {
       logger.error('[embedder] CPU fallback pipeline warmup failed:', cpuWarmupErr);
       if (cpuPipeline) {
-        try { if (typeof (cpuPipeline as any).dispose === 'function') await (cpuPipeline as DisposablePipeline).dispose(); } catch (err) { logger.warn('[embedder] Error disposing fallback CPU pipeline:', err); }
+        try { const cpuDisposable = cpuPipeline as FeatureExtractionPipeline & DisposablePipeline; if (typeof cpuDisposable.dispose === 'function') await cpuDisposable.dispose(); } catch (err) { logger.warn('[embedder] Error disposing fallback CPU pipeline:', err); }
       }
       const error = new Error(`WebGPU initialization failed and CPU fallback warmup also failed: ${cpuWarmupErr?.message || 'Unknown error'}`, { cause: cpuWarmupErr });
       return { success: false, error };

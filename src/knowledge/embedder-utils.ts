@@ -271,14 +271,15 @@ export async function initializeDawnWebGPU(): Promise<boolean> {
     const adapter = await logger.runCapturingStderr(async () => {
       // webgpu is an optional dependency (types resolve because it is installed for dev)
       const { create, globals } = await import('webgpu');
+      const gpu = create([]);
       Object.assign(globalThis, globals);
       // Use Object.defineProperty — Node.js defines navigator as a configurable getter
       Object.defineProperty(globalThis, 'navigator', {
-        value: { gpu: create([]) },
+        value: { gpu },
         writable: true,
         configurable: true,
       });
-      return await (globalThis as any).navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      return await gpu.requestAdapter({ powerPreference: 'high-performance' });
     });
 
     if (!adapter) {
@@ -292,7 +293,10 @@ export async function initializeDawnWebGPU(): Promise<boolean> {
       .join(' ')
       .toLowerCase();
 
-    if (adapter.isFallbackAdapter === true || SOFTWARE_ADAPTER_PATTERNS.some((p) => haystack.includes(p))) {
+    // `isFallbackAdapter` lives on `info` (GPUAdapterInfo), not on the adapter
+    // itself — the old direct read was always undefined, so a software adapter
+    // was only caught by the string patterns below.
+    if (adapter.info?.isFallbackAdapter === true || SOFTWARE_ADAPTER_PATTERNS.some((p) => haystack.includes(p))) {
       logger.warn(
         `[embedder] WebGPU adapter is software/paravirtual (${haystack || 'fallback'}) — Dawn would crash on compute; using CPU.`,
       );

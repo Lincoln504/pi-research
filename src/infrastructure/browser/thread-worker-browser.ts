@@ -9,6 +9,7 @@
  */
 
 import { platform } from 'node:os';
+import type { Browser, BrowserContext } from 'playwright-core';
 import { loadSocksProxyPrefs } from './proxy-prefs.ts';
 import { setupMocking } from './thread-worker-messaging.ts';
 import { redactSecrets } from '../../utils/log-utils.ts';
@@ -25,7 +26,7 @@ import { resolveHeadlessMode, BROWSER_LAUNCH_TIMEOUT_MS, CONTEXT_CREATION_TIMEOU
 // SAME setting to know that a response's serverAddr() is the proxy hop rather
 // than the origin (see isProxyHopAddress there).
 
-let browser: any = null;
+let browser: Browser | BrowserContext | null = null;
 let initPromise: Promise<void> | null = null;
 let workerId: string = '';
 
@@ -49,7 +50,7 @@ let resetPending = false;
 // immediate path (doResetBrowser() + a fresh initBrowser() relaunch) while
 // this flag is still pending — see taskFinished() below for why the flag
 // alone isn't enough to know whether it's still safe to apply.
-let resetPendingForBrowser: any = null;
+let resetPendingForBrowser: Browser | BrowserContext | null = null;
 
 /**
  * Set the worker ID for logging purposes
@@ -89,7 +90,9 @@ export function taskFinished(): void {
  */
 const isBrowserConnected = () => {
   try {
-    return browser && typeof browser.isConnected === 'function' && browser.isConnected();
+    // `isConnected` is a Browser-only member; the `in` check narrows the
+    // Browser | BrowserContext union to Browser.
+    return !!(browser && 'isConnected' in browser && browser.isConnected());
   } catch {
     logToDebugFile('DEBUG', '[ThreadWorker] browser.isConnected check threw, treating as disconnected');
     return false;
@@ -101,7 +104,7 @@ const isBrowserConnected = () => {
  * This is the only logging mechanism available to worker processes —
  * the main-process logger is not accessible from isolated worker threads.
  */
-function logToDebugFile(level: string, ...args: any[]): void {
+function logToDebugFile(level: string, ...args: unknown[]): void {
   const logFile = process.env['PI_RESEARCH_LOG_FILE'];
   if (!logFile) return;
   // Match the main-process logger: WARN/ERROR are always recorded (crash diagnostics);
@@ -183,7 +186,7 @@ export async function initBrowser(): Promise<void> {
         // Always re-verify a REAL headless run after touching any of this: the
         // unit and integration suites mock the browser, so a Juggler mismatch
         // reaches production with a fully green suite.
-        let CamoufoxModule: any;
+        let CamoufoxModule: typeof import('camoufox');
         try {
           CamoufoxModule = await import('camoufox');
         } catch (e: unknown) {
@@ -278,7 +281,7 @@ export async function initBrowser(): Promise<void> {
           // Firefox with no owner, surviving the orphan sweep (its parent worker is
           // alive) until the pool shuts down. Adopt and close it, exactly as
           // createPageSafe already does for an orphaned page.
-          launchPromise.then((b: any) => {
+          launchPromise.then((b: Browser | BrowserContext) => {
             if (!raceLost) return;
             logToDebugFile('WARN', `[Worker-${workerId}] Browser launch completed after its deadline; closing the orphaned instance.`);
             try { b?.close?.(); } catch { /* already gone */ }
@@ -338,7 +341,7 @@ export async function initBrowser(): Promise<void> {
 
       // camoufox headless: "virtual" spawns Xvfb on Linux when no DISPLAY is set.
       // CannotFindXvfb is thrown when `which Xvfb` fails (xvfb not installed).
-      const errName = e instanceof Error ? (e as any).constructor?.name ?? '' : '';
+      const errName = e instanceof Error ? (e as { constructor?: { name?: string } }).constructor?.name ?? '' : '';
       if (errName === 'CannotFindXvfb' || errName === 'CannotExecuteXvfb' || msg.includes('Xvfb') || msg.includes('virtual display')) {
         throw new Error(
           '[Worker] No display server found on Linux. Install Xvfb for headless use (TTY/Wayland): sudo apt install xvfb',
@@ -376,20 +379,20 @@ export async function initBrowser(): Promise<void> {
  * context that finishes creating AFTER that timeout is adopted and closed
  * rather than left to leak.
  */
-export async function acquireTaskContext(): Promise<any> {
+export async function acquireTaskContext(): Promise<BrowserContext> {
   // acceptDownloads is explicit, not defaulted: executeScrapeTask recovers PDFs that a
   // server sends as an attachment by reading the resulting Download, and that object
   // only exists when downloads are accepted.
-  const contextPromise = browser.newContext({ acceptDownloads: true });
+  const contextPromise = (browser as Browser).newContext({ acceptDownloads: true });
   contextPromise.catch((err: Error) => logToDebugFile('DEBUG', `[ThreadWorker] Background browser context rejection: ${err.message}`));
   let contextTimeoutId: NodeJS.Timeout | undefined;
   let contextRaceLost = false;
-  contextPromise.then((c: any) => {
+  contextPromise.then((c: BrowserContext) => {
     if (!contextRaceLost) return;
     logToDebugFile('WARN', `[Worker-${workerId}] Browser context creation completed after its deadline; closing the orphaned context.`);
     try { c?.close?.(); } catch { /* already gone */ }
   }).catch(() => { /* rejection already logged above */ });
-  let newContext: any;
+  let newContext: BrowserContext;
   try {
     newContext = await Promise.race([
       contextPromise,

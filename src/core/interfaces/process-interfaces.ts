@@ -32,6 +32,6 @@ export interface IProcessLifecycle extends IService {
  * GPU Resource Service Interface
  */
 export interface IGPUResourceService extends IService {
-  acquireGpuLock(sessionId?: string, timeoutMs?: number, ctx?: any): Promise<boolean>;
-  releaseGpuLock(pid?: number, ctx?: any): Promise<void>;
+  acquireGpuLock(sessionId?: string, timeoutMs?: number, ctx?: unknown): Promise<boolean>;
+  releaseGpuLock(pid?: number, ctx?: unknown): Promise<void>;
 }

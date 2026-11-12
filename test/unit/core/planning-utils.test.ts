@@ -538,6 +538,34 @@ describe('capResearcherQueries', () => {
     const expected = result.researchers!.flatMap(r => r.queries);
     expect(result.allQueries).toEqual(expected);
   });
+
+  it('caps a single researcher at the per-researcher budget by default (singleResearcher=false)', () => {
+    // A lone researcher with more queries than the per-researcher budget is trimmed to the
+    // per-researcher figure — the same cap a parallel team would each get.
+    const r = makeResearcher('1', MAX_QUERIES_PER_RESEARCHER_LEVEL_2 + 10);
+    const plan = { action: 'delegate' as const, researchers: [r], allQueries: [] };
+    const result = capResearcherQueries(plan, 2, svc, false);
+    expect(result.researchers![0]!.queries).toHaveLength(MAX_QUERIES_PER_RESEARCHER_LEVEL_2);
+  });
+
+  it('caps a single researcher at the FULL team budget when singleResearcher=true', () => {
+    // In single-researcher mode the lone researcher carries the whole team's query load, so
+    // its cap is maxTeamSize × per-researcher, not the per-researcher figure.
+    const teamBudget = MAX_TEAM_SIZE_LEVEL_2 * MAX_QUERIES_PER_RESEARCHER_LEVEL_2;
+    const r = makeResearcher('1', teamBudget + 5);
+    const plan = { action: 'delegate' as const, researchers: [r], allQueries: [] };
+    const result = capResearcherQueries(plan, 2, svc, true);
+    expect(result.researchers![0]!.queries).toHaveLength(teamBudget);
+  });
+
+  it('does not trim a single researcher under the full team budget when singleResearcher=true', () => {
+    // A lone researcher with queries at or under the full team budget is left untouched.
+    const teamBudget = MAX_TEAM_SIZE_LEVEL_2 * MAX_QUERIES_PER_RESEARCHER_LEVEL_2;
+    const r = makeResearcher('1', teamBudget);
+    const plan = { action: 'delegate' as const, researchers: [r], allQueries: [] };
+    const result = capResearcherQueries(plan, 2, svc, true);
+    expect(result.researchers![0]!.queries).toHaveLength(teamBudget);
+  });
 });
 
 // ---------------------------------------------------------------------------

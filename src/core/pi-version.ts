@@ -157,8 +157,17 @@ export const PI_MIN_VERSION: SemverParts = { major: 0, minor: 99, patch: 0 };
  * package's custom TUI panels do not share), and restores terminal modes on unclean exit. The
  * `before_provider_headers` attribution-header change and the `generateSummary()`
  * `reserveTokens` change touch no API this package registers or calls.
+ *
+ * 1.5.0 (2026-11-08) verified 2026-11-08: the host moves tool-argument validation to
+ * `@earendil-works/pi-schema` (TypeBox features outside JSON Schema no longer apply to
+ * tool args), re-maps the `Type`/`Static`/`TSchema` imports through pi-ai's compat entry
+ * (so this package's test schema imports `Type` from `typebox` directly), and adds a
+ * private `getExtensionPathKey` to its ResourceLoader — an internal helper, not a
+ * contract method (see `HOST_INTERNAL_HELPERS`). The built-in `createReadTool()` /
+ * `createGrepTool()` factories this package wraps are unchanged, and `package.json` still
+ * pins `typebox` at `1.3.27`, so the lockstep rule and the 0.99.0 floor are unchanged.
  */
-export const PI_TESTED_MAX_VERSION: SemverParts = { major: 1, minor: 4, patch: 0 };
+export const PI_TESTED_MAX_VERSION: SemverParts = { major: 1, minor: 5, patch: 0 };
 
 export type PiCompatibilityLevel = 'ok' | 'unparseable' | 'too-old' | 'untested';
 

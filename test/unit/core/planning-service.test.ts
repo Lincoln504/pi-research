@@ -319,7 +319,9 @@ describe('PlanningService', () => {
       const plan = await service.generatePlan(BASE_OPTIONS);
 
       expect(plan.action).toBe('delegate');
-      expect(plan.researchers!.length).toBe(2);
+      // Level 1 always clamps to ONE researcher (effectiveSingleResearcher), so the
+      // 2-researcher plan the LLM emitted is capped to 1.
+      expect(plan.researchers!.length).toBe(1);
       // Exactly ONE LLM call: the tool-call path must not fall into agentic repair.
       expect(vi.mocked(completeSimple)).toHaveBeenCalledTimes(1);
       // The submit tool was offered with constrained sampling (strict 'prefer')
@@ -506,6 +508,25 @@ describe('PlanningService', () => {
       // off crosses into the compat API as undefined, not a literal string.
       expect(callOptions.reasoning).toBeUndefined();
     });
+
+    it('plans ONE researcher in single-researcher mode (SINGLE_RESEARCHER: true)', async () => {
+      // Single-researcher mode: the coordinator prompt tells the model to plan exactly
+      // ONE researcher carrying all the queries, keeping one growing, fully-cached
+      // context. The default (false) keeps the "Plan between 1 and N" guidance.
+      const singleConfig = { ...getConfig('/test/cwd'), SINGLE_RESEARCHER: true };
+      const options = { ...BASE_OPTIONS, config: singleConfig };
+      // Override the loadPrompt mock so the coordinator template carries the
+      // {{team_size_guidance}} placeholder (the global mock returns a stub without it).
+      vi.mocked(loadPrompt).mockImplementation((name: string) =>
+        name === 'system-coordinator' ? 'system prompt {{team_size_guidance}}' : 'system prompt {{root_query}}',
+      );
+      vi.mocked(completeSimple).mockResolvedValue(makeCompleteResponse(validDelegatePlanJson(1)));
+      await service.generatePlan(options);
+      const lastCall = vi.mocked(completeSimple).mock.calls.at(-1)!;
+      const callContext = lastCall[1] as { systemPrompt: string };
+      expect(callContext.systemPrompt).toContain('exactly ONE researcher');
+      expect(callContext.systemPrompt).not.toContain('Plan between');
+    });
   });
 
   // ── updatePlanForRound (LLM path) ───────────────────────────────────────────
@@ -627,6 +648,18 @@ describe('PlanningService', () => {
       vi.mocked(completeSimple).mockRejectedValue(new Error('evaluator-updatePlanForRound cancelled or timed out'));
       await expect(service.updatePlanForRound({ ...BASE_OPTIONS, signal: ac.signal })).rejects.toThrow();
       expect(vi.mocked(completeSimple)).toHaveBeenCalledTimes(1); // a deliberate cancel is never retried
+    });
+
+    it('clamps the router to ONE researcher in single-researcher mode (SINGLE_RESEARCHER: true)', async () => {
+      // In single-researcher mode the router plans ONE researcher per round (one growing,
+      // fully-cached context), not a parallel team. The LLM may emit a multi-researcher
+      // delegate plan; capResearcherQueries must clamp it to ONE.
+      const singleConfig = { ...getConfig('/test/cwd'), SINGLE_RESEARCHER: true };
+      // The LLM emits a 3-researcher delegate plan (over the clamp).
+      vi.mocked(completeSimple).mockResolvedValue(makeCompleteResponse(validDelegatePlanJson(3)));
+      const plan = await service.updatePlanForRound({ ...BASE_OPTIONS, config: singleConfig });
+      expect(plan.action).toBe('delegate');
+      expect(plan.researchers!.length).toBe(1); // clamped to ONE
     });
 
     it('normalizes citations across reports and injects a GLOBAL SOURCE LIST into the synthesis input', async () => {

@@ -111,7 +111,7 @@ export function isHeadlessObserverBag(observer: unknown): boolean {
 export class HeadlessObserver implements ResearchObserver {
   constructor(private options: HeadlessObserverOptions = {}) {}
 
-  private emit(event: string, data?: any) {
+  private emit(event: string, data?: unknown) {
     if (this.options.enableLogging) {
       logger.debug(`[HeadlessObserver] ${event}`, data);
     }

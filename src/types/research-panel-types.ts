@@ -4,11 +4,13 @@
  * Type definitions for the research TUI panel.
  */
 
+import type { ThemeColor } from '@earendil-works/pi-coding-agent';
+
 /**
  * Local Theme interface — mirrors pi-tui Theme.fg()
  */
 export interface Theme {
-  fg: (color: any, text: string) => string;
+  fg: (color: ThemeColor, text: string) => string;
 }
 
 export interface SliceState {

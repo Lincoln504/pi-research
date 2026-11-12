@@ -4,6 +4,7 @@
 
 import * as dns from 'node:dns/promises';
 import * as dnsCb from 'node:dns';
+import type { LookupFunction } from 'node:net';
 import * as net from 'node:net';
 import crypto from 'node:crypto';
 import { NodeHtmlMarkdown } from 'node-html-markdown';
@@ -190,9 +191,11 @@ export async function validateUrlForSSRF(url: string): Promise<void> {
 export function ssrfSafeLookup(
   hostname: string,
   options: dnsCb.LookupAllOptions | dnsCb.LookupOneOptions | number | undefined,
-  callback: (err: NodeJS.ErrnoException | null, address?: any, family?: number) => void,
+  callback: (err: NodeJS.ErrnoException | null, address?: string | dnsCb.LookupAddress[], family?: number) => void,
   // Resolver is injectable for tests; undici calls with the standard 3 args.
-  resolveImpl: (hostname: string, opts: dnsCb.LookupAllOptions, cb: (err: NodeJS.ErrnoException | null, addresses: dnsCb.LookupAddress[]) => void) => void = dnsCb.lookup as any,
+  // `dnsCb.lookup` is an overload set; pin the all-lookup signature this
+  // wrapper always invokes.
+  resolveImpl: (hostname: string, opts: dnsCb.LookupAllOptions, cb: (err: NodeJS.ErrnoException | null, addresses: dnsCb.LookupAddress[]) => void) => void = dnsCb.lookup as (hostname: string, opts: dnsCb.LookupAllOptions, cb: (err: NodeJS.ErrnoException | null, addresses: dnsCb.LookupAddress[]) => void) => void,
 ): void {
   const family = typeof options === 'number' ? options : (options?.family ?? 0);
   const wantsAll = typeof options === 'object' && options?.all === true;
@@ -293,7 +296,10 @@ export function getSsrfSafeFetcher(): Promise<SsrfSafeFetcher | null> {
       const { Agent, fetch: undiciFetch } = await import('undici');
       return {
         fetch: undiciFetch as unknown as SsrfSafeFetcher['fetch'],
-        dispatcher: new Agent({ connect: { lookup: ssrfSafeLookup } }),
+        // node:net's LookupFunction pins the callback to `string | LookupAddress[]`
+        // (no undefined); the wrapper's callback allows undefined for the single
+        // resolution, so the two signatures differ by exactly that — a double cast.
+        dispatcher: new Agent({ connect: { lookup: ssrfSafeLookup as unknown as LookupFunction } }),
       };
     } catch (e) {
       logger.warn(`[Scrapers] undici unavailable; connect-time SSRF pinning disabled (request-time validation still active): ${e instanceof Error ? e.message : String(e)}`);

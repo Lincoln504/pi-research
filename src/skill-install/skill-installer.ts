@@ -24,6 +24,15 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/**
+ * Best-effort detail for a caught error: a thrown Node errno carries `code`
+ * (e.g. EPERM), most Errors carry `message`, and non-Error throws stringify.
+ */
+function errDetail(err: unknown): string {
+  const e = err as { code?: string; message?: string } | undefined;
+  return e?.code ?? e?.message ?? String(err);
+}
+
 export type HarnessConfidence = 'confirmed' | 'partial' | 'unverified';
 
 export interface HarnessDef {
@@ -442,7 +451,7 @@ export function installSkill(toolIds: string[], opts: InstallOptions = {}): Inst
               fs.symlinkSync(source, absSkillPath, process.platform === 'win32' ? 'junction' : 'dir');
               upsertEntry(manifest, { tool: id, path: absSkillPath, type: 'symlink', source, createdAt: now, ...(skillVersion ? { version: skillVersion } : {}) });
               results.push({ tool: id, path: absSkillPath, type: 'symlink', status: 'installed', message: 're-pointed stale symlink to current source' });
-            } catch (relinkErr: any) {
+            } catch (relinkErr: unknown) {
               // The old link is already gone at this point (unlinkSync above
               // succeeded) — letting this escape to the outer catch below
               // silently fell through to reporting 'already-installed' for a
@@ -454,9 +463,9 @@ export function installSkill(toolIds: string[], opts: InstallOptions = {}): Inst
               try {
                 copyDir(source, absSkillPath);
                 upsertEntry(manifest, { tool: id, path: absSkillPath, type: 'copy', source, createdAt: now, ...(skillVersion ? { version: skillVersion } : {}) });
-                results.push({ tool: id, path: absSkillPath, type: 'copy', status: 'installed', message: `symlink re-point unavailable (${relinkErr?.code ?? relinkErr?.message}); copied instead` });
-              } catch (copyErr: any) {
-                results.push({ tool: id, path: absSkillPath, type: 'symlink', status: 'error', message: `symlink re-point failed (${relinkErr?.code ?? relinkErr?.message}) and the copy fallback also failed: ${copyErr?.message ?? String(copyErr)}` });
+                results.push({ tool: id, path: absSkillPath, type: 'copy', status: 'installed', message: `symlink re-point unavailable (${errDetail(relinkErr)}); copied instead` });
+              } catch (copyErr: unknown) {
+                results.push({ tool: id, path: absSkillPath, type: 'symlink', status: 'error', message: `symlink re-point failed (${errDetail(relinkErr)}) and the copy fallback also failed: ${errDetail(copyErr)}` });
               }
             }
             continue;
@@ -498,11 +507,11 @@ export function installSkill(toolIds: string[], opts: InstallOptions = {}): Inst
       if (type === 'symlink') {
         try {
           fs.symlinkSync(source, absSkillPath, process.platform === 'win32' ? 'junction' : 'dir');
-        } catch (err: any) {
+        } catch (err: unknown) {
           // Windows without privilege, or cross-device: fall back to copy.
           copyDir(source, absSkillPath);
           upsertEntry(manifest, { tool: id, path: absSkillPath, type: 'copy', source, createdAt: now, ...(skillVersion ? { version: skillVersion } : {}) });
-          results.push({ tool: id, path: absSkillPath, type: 'copy', status: 'installed', message: `symlink unavailable (${err?.code ?? err?.message}); copied instead` });
+          results.push({ tool: id, path: absSkillPath, type: 'copy', status: 'installed', message: `symlink unavailable (${errDetail(err)}); copied instead` });
           continue;
         }
       } else {
@@ -510,8 +519,8 @@ export function installSkill(toolIds: string[], opts: InstallOptions = {}): Inst
       }
       upsertEntry(manifest, { tool: id, path: absSkillPath, type, source, createdAt: now, ...(skillVersion ? { version: skillVersion } : {}) });
       results.push({ tool: id, path: absSkillPath, type, status: 'installed' });
-    } catch (err: any) {
-      results.push({ tool: id, path: absSkillPath, type, status: 'error', message: err?.message ?? String(err) });
+    } catch (err: unknown) {
+      results.push({ tool: id, path: absSkillPath, type, status: 'error', message: errDetail(err) });
     }
   }
 
@@ -575,8 +584,8 @@ export function uninstallSkill(toolIds?: string[], opts: InstallOptions = {}): U
       if (isSymlinkPresent(skillPath)) fs.unlinkSync(skillPath);
       else fs.rmSync(skillPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       results.push({ tool, path: skillPath, status: 'removed' });
-    } catch (err: any) {
-      results.push({ tool, path: skillPath, status: 'error', message: err?.message ?? String(err) });
+    } catch (err: unknown) {
+      results.push({ tool, path: skillPath, status: 'error', message: errDetail(err) });
       const e = manifest.entries.find(x => x.path === skillPath);
       if (e) keep.push(e);
     }

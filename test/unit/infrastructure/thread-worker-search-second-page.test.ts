@@ -10,6 +10,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { BrowserContext } from 'playwright-core';
 
 import { executeSearchTask } from '../../../src/infrastructure/browser/thread-worker-messaging.ts';
 
@@ -61,7 +62,7 @@ function makeHarness(page1: StubLink[], page2: StubLink[], opts: { hasNextButton
     },
     close: vi.fn(async () => {}),
   };
-  const context = { newPage: async () => page };
+  const context = { newPage: async () => page } as unknown as BrowserContext;
   return { context, page, nextButton };
 }
 

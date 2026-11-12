@@ -10,7 +10,7 @@
 
 import { ModelRegistry, ModelRuntime, getAgentDir } from '@earendil-works/pi-coding-agent';
 import { InMemoryCredentialStore } from '@earendil-works/pi-ai';
-import type { Model } from '@earendil-works/pi-ai';
+import type { Api, Model } from '@earendil-works/pi-ai';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { logger } from '../../logger.ts';
@@ -26,10 +26,10 @@ import { logger } from '../../logger.ts';
  * TypeError that aborts the run.
  */
 export interface ModelRegistryLike {
-  getAll?: () => Model<any>[];
-  getAvailable?: () => Model<any>[];
-  find?: (provider: string, id: string) => Model<any> | undefined;
-  getApiKeyAndHeaders?: (model: Model<any>) => Promise<AuthResultLike>;
+  getAll?: () => Model<Api>[];
+  getAvailable?: () => Model<Api>[];
+  find?: (provider: string, id: string) => Model<Api> | undefined;
+  getApiKeyAndHeaders?: (model: Model<Api>) => Promise<AuthResultLike>;
 }
 
 /**
@@ -48,7 +48,7 @@ export type AuthResultLike =
   | { ok: false; error: string };
 
 /** Safe `getAll()` — returns [] if the host registry lacks the method. */
-export function safeGetAll(registry: ModelRegistryLike | null | undefined): Model<any>[] {
+export function safeGetAll(registry: ModelRegistryLike | null | undefined): Model<Api>[] {
   if (registry && typeof registry.getAll === 'function') {
     try { return registry.getAll() ?? []; } catch (err) {
       logger.warn('[ModelRegistry] getAll() threw; treating as empty:', err);
@@ -63,7 +63,7 @@ export function safeGetAll(registry: ModelRegistryLike | null | undefined): Mode
  * missing method degrades to "treat every known model as available" rather than
  * crashing the researcher.
  */
-export function safeGetAvailable(registry: ModelRegistryLike | null | undefined): Model<any>[] {
+export function safeGetAvailable(registry: ModelRegistryLike | null | undefined): Model<Api>[] {
   if (registry && typeof registry.getAvailable === 'function') {
     try { return registry.getAvailable() ?? []; } catch (err) {
       logger.warn('[ModelRegistry] getAvailable() threw; falling back to getAll():', err);
@@ -84,7 +84,7 @@ export function safeGetAvailable(registry: ModelRegistryLike | null | undefined)
  */
 export async function safeGetApiKeyAndHeaders(
   registry: ModelRegistryLike | null | undefined,
-  model: Model<any>,
+  model: Model<Api>,
 ): Promise<AuthResultLike> {
   if (!registry || typeof registry.getApiKeyAndHeaders !== 'function') {
     logger.warn('[ModelRegistry] host registry has no getApiKeyAndHeaders(); cannot resolve LLM credentials. Possible pi-coding-agent version skew.');
@@ -210,7 +210,7 @@ export function getRuntimeForRegistry(registry: unknown): ModelRuntime | undefin
  * (e.g., SDK / CLI / agent-skill users without pi installed).
  * Bypasses the full ModelRegistry which would fail without models.json.
  */
-export function constructMinimalModel(provider: string, modelId: string, _apiKey: string): Model<any> {
+export function constructMinimalModel(provider: string, modelId: string, _apiKey: string): Model<Api> {
   return {
     provider,
     id: modelId,
@@ -240,7 +240,7 @@ export function constructMinimalModel(provider: string, modelId: string, _apiKey
     contextWindow: 128_000,
     maxTokens: 32_768,
     headers: buildHeaders(provider),
-  } as unknown as Model<any>;
+  } as unknown as Model<Api>;
 }
 
 /**
@@ -253,7 +253,7 @@ export function constructMinimalModel(provider: string, modelId: string, _apiKey
  * @returns The resolved Model instance
  * @throws Error if no model can be resolved
  */
-export function resolveModel(registry: ModelRegistry, modelSpec?: string, provider?: string, apiKey?: string): Model<any> {
+export function resolveModel(registry: ModelRegistry, modelSpec?: string, provider?: string, apiKey?: string): Model<Api> {
   // 1. Explicit model string: "provider/modelId" or "modelId"
   if (modelSpec) {
     const slashIdx = modelSpec.indexOf('/');

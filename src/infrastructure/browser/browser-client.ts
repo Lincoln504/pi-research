@@ -9,7 +9,7 @@ import * as http from 'node:http';
 import type { Config } from '../../config.ts';
 import { getConfig } from '../../config.ts';
 
-import type { SearchResult } from '../../web-research/types.ts';
+import type { SearchResult, ScrapeResult } from '../../web-research/types.ts';
 import type { IScheduler, TaskDispatchListener } from '../../core/interfaces/scheduler-interfaces.ts';
 import { logger } from '../../logger.ts';
 import { errorTracker } from '../../utils/error-tracker.ts';
@@ -116,7 +116,7 @@ export class BrowserClient implements IScheduler {
         logger.log(`[BrowserClient] Connecting to global scheduler at http://127.0.0.1:${port}`);
     }
 
-    private async request<T>(path: string, data: any, signal?: AbortSignal, config?: Config): Promise<T> {
+    private async request<T>(path: string, data: unknown, signal?: AbortSignal, config?: Config): Promise<T> {
         const start = Date.now();
         // Extract operation from path for error tracking
         const operation = path.includes('/search') ? 'search' :
@@ -325,8 +325,8 @@ export class BrowserClient implements IScheduler {
     }
 
     /** See runSearch on why `onTaskEvent` is not invoked. */
-    async runScrape(url: string, config?: Config, signal?: AbortSignal, _onTaskEvent?: TaskDispatchListener): Promise<any> {
-        return this.request('/scrape', { url }, signal, config);
+    async runScrape(url: string, config?: Config, signal?: AbortSignal, _onTaskEvent?: TaskDispatchListener): Promise<ScrapeResult> {
+        return this.request<ScrapeResult>('/scrape', { url }, signal, config);
     }
 
     async runHealthCheck(config?: Config, signal?: AbortSignal): Promise<{ success: boolean }> {

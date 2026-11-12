@@ -2,12 +2,12 @@ import * as http from 'node:http';
 import * as crypto from 'node:crypto';
 import { logger } from '../../logger.ts';
 import { Utf8Body } from '../../utils/http-body.ts';
-import type { SearchResult } from '../../web-research/types.ts';
+import type { SearchResult, ScrapeResult } from '../../web-research/types.ts';
 import { isCloudflareBlockError, isPoolShutdownError, isBenignScrapeFailure } from './browser-error-utils.ts';
 
 export interface BrowserServerOptions {
     onSearch: (query: string, signal?: AbortSignal) => Promise<SearchResult[]>;
-    onScrape: (url: string, signal?: AbortSignal) => Promise<any>;
+    onScrape: (url: string, signal?: AbortSignal) => Promise<ScrapeResult>;
     onHealthCheck: (signal?: AbortSignal) => Promise<{ success: boolean }>;
 }
 
@@ -169,7 +169,7 @@ export class BrowserServer {
                 req.on('end', async () => {
                     try {
                         const data = JSON.parse(collected.toString());
-                        let result: any;
+                        let result: unknown;
 
                         switch (req.url) {
                             case '/search':

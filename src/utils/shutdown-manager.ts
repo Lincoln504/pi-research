@@ -5,15 +5,15 @@ export type CleanupTask = () => Promise<void> | void;
 
 // Minimal interface matching Node.js EventEmitter and process
 interface EventEmitterLike {
-  on(event: string | symbol, listener: (...args: any[]) => void): any;
-  off?(event: string | symbol, listener: (...args: any[]) => void): any;
-  removeListener?(event: string | symbol, listener: (...args: any[]) => void): any;
+  on(event: string | symbol, listener: (...args: unknown[]) => void): unknown;
+  off?(event: string | symbol, listener: (...args: unknown[]) => void): unknown;
+  removeListener?(event: string | symbol, listener: (...args: unknown[]) => void): unknown;
 }
 
 interface EventListenerCleanup {
   target: EventEmitterLike;
   event: string;
-  listener: (...args: any[]) => void;
+  listener: (...args: unknown[]) => void;
 }
 
 export class ShutdownManager {
@@ -32,7 +32,7 @@ export class ShutdownManager {
   registerEventListener<T extends EventEmitterLike>(
     target: T,
     event: string,
-    listener: (...args: any[]) => void
+    listener: (...args: unknown[]) => void
   ) {
     target.on(event, listener);
     this.eventListeners.push({ target, event, listener });
@@ -41,7 +41,7 @@ export class ShutdownManager {
   unregisterEventListener<T extends EventEmitterLike>(
     target: T,
     event: string,
-    listener: (...args: any[]) => void
+    listener: (...args: unknown[]) => void
   ) {
     if (target.off) {
       target.off(event, listener);

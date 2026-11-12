@@ -34,6 +34,17 @@ import { cacheScrapedContent } from '../utils/shared-links.ts';
 // identical in-process fallback); same export name and contract as before.
 import { extractPdfToMarkdown } from './pdf-extraction.ts';
 
+/**
+ * The browser worker's scrape result shape. `buffer` is the pre-bufferB64
+ * legacy shape (a raw Uint8Array, or the JSON-roundtripped {type:'Buffer',
+ * data:[...]}), kept so a mixed-version leader/follower pair keeps working.
+ */
+type BrowserScrapeResult = {
+  buffer?: unknown;
+  bufferB64?: string;
+  html?: string;
+};
+
 /** Backoff before the fetch layer's single transient retry. */
 const FETCH_RETRY_DELAY_MS = 250;
 
@@ -321,7 +332,7 @@ async function scrapeWithFetch(url: string, signal?: AbortSignal): Promise<Scrap
 async function scrapeWithStealthBrowser(_url: string, config?: Config, signal?: AbortSignal, sessionId?: string, container: ServiceContainer = getServiceContainer()): Promise<ScrapeLayerResult> {
   const browserStart = Date.now();
   try {
-    const result = await runBrowserTask<any>({ url: _url, sessionId }, 'scrape', config, signal, 1, container);
+    const result = await runBrowserTask<BrowserScrapeResult>({ url: _url, sessionId }, 'scrape', config, signal, 1, container);
     const browserDuration = Date.now() - browserStart;
 
     // PDF bytes travel base64-encoded (bufferB64): the worker result crosses the
@@ -331,15 +342,19 @@ async function scrapeWithStealthBrowser(_url: string, config?: Config, signal?: 
     // extraction ran on nothing and its error string was cached as a "success".
     // The JSON-roundtripped legacy shape is still decoded so a mixed-version
     // leader/follower pair keeps working.
-    const legacyBuffer = result.buffer;
-    const pdfBytes: Buffer | null =
-      typeof result.bufferB64 === 'string'
-        ? Buffer.from(result.bufferB64, 'base64')
-        : Array.isArray(legacyBuffer?.data)
-          ? Buffer.from(legacyBuffer.data)
-          : legacyBuffer instanceof Uint8Array
-            ? Buffer.from(legacyBuffer)
-            : null;
+    // `buffer` is the pre-bufferB64 legacy shape (a raw Uint8Array, or the
+    // JSON-roundtripped {type:'Buffer',data:[...]}); narrow it for the decodes below.
+    const legacyBuffer = result.buffer as { data?: number[] } | Uint8Array | null | undefined;
+    let pdfBytes: Buffer | null;
+    if (typeof result.bufferB64 === 'string') {
+      pdfBytes = Buffer.from(result.bufferB64, 'base64');
+    } else if (legacyBuffer && !(legacyBuffer instanceof Uint8Array) && Array.isArray(legacyBuffer.data)) {
+      pdfBytes = Buffer.from(legacyBuffer.data);
+    } else if (legacyBuffer instanceof Uint8Array) {
+      pdfBytes = Buffer.from(legacyBuffer);
+    } else {
+      pdfBytes = null;
+    }
 
     if (pdfBytes !== null) {
       const markdown = await extractPdfToMarkdown(pdfBytes);

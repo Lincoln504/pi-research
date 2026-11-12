@@ -4,6 +4,8 @@
  * Shared types for thread worker modules.
  */
 
+import type { SearchResult } from '../../web-research/types.ts';
+
 export interface TaskData {
   type: string;
   query?: string;
@@ -13,7 +15,7 @@ export interface TaskData {
 }
 
 export interface TaskResult {
-  results?: any[];
+  results?: SearchResult[];
   duration: number;
   jitter?: number;
   error?: string;

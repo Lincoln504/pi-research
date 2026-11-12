@@ -6,7 +6,7 @@
  * to release GPU memory when not in use.
  */
 
-import type { FeatureExtractionPipeline } from '@huggingface/transformers';
+import type { FeatureExtractionPipeline, Tensor } from '@huggingface/transformers';
 
 import { logger } from '../logger.ts';
 import { safeUnref } from '../utils/safe-unref.ts';
@@ -323,7 +323,7 @@ export class Embedder {
       }
 
       // Warmup
-      let dummy: any;
+      let dummy: Tensor | null;
       try {
         const warmupResult = await warmupPipeline(this.pipeline!, this.poolingMode, this.useCache);
         if (!warmupResult.success) {
@@ -348,12 +348,15 @@ export class Embedder {
           this.pipeline = result.pipeline ?? null;
           this.device = 'cpu';
           this.gpuLockHeld = false;
-          dummy = result.dummy;
+          dummy = result.dummy ?? null;
         } else {
           throw warmupErr;
         }
       }
-      
+
+      if (dummy === null) {
+        throw new Error('[embedder] warmup completed without a dummy tensor; dimension cannot be determined');
+      }
       this.dimension = dummy.dims[dummy.dims.length - 1] ?? null;
 
       await releaseGpuLock(this.stateManager, this.gpuLockHeld);
@@ -364,7 +367,7 @@ export class Embedder {
       await releaseGpuLock(this.stateManager, this.gpuLockHeld);
       this.gpuLockHeld = false;
       if (this.pipeline) {
-        try { if (typeof (this.pipeline as any).dispose === 'function') await (this.pipeline as DisposablePipeline).dispose(); } catch (err) { logger.warn('[embedder] Error disposing pipeline:', err); }
+        try { const disposable = this.pipeline as FeatureExtractionPipeline & DisposablePipeline; if (typeof disposable.dispose === 'function') await disposable.dispose(); } catch (err) { logger.warn('[embedder] Error disposing pipeline:', err); }
         this.pipeline = null;
       }
       logger.error(`[embedder] Failed to initialize:`, err);
@@ -431,7 +434,7 @@ export class Embedder {
    * Run the pipeline over an input, tracked in activeInferences so recoverToCpu's
    * drain loop waits only on calls genuinely inside the model.
    */
-  private async runInference(input: string | string[]): Promise<any> {
+  private async runInference(input: string | string[]): Promise<Tensor> {
     // A disposal/recovery that raced this call may have nulled the pipeline out
     // from under us. Calling through null raises a bare TypeError that nothing
     // classifies (the writer queue drops the document as a generic ingest_error);
@@ -527,7 +530,7 @@ export class Embedder {
             this.truncateText(this.documentPrefix ? this.documentPrefix + t : t)
           );
 
-          let output: any;
+          let output: Tensor;
           try {
             output = await this.runInference(batch);
           } catch (err) {
@@ -624,7 +627,7 @@ export class Embedder {
       }
 
       if (this.pipeline) {
-        try { if (typeof (this.pipeline as any).dispose === 'function') await (this.pipeline as DisposablePipeline).dispose(); } catch (err) { logger.warn('[embedder] Error disposing pipeline:', err); }
+        try { const disposable = this.pipeline as FeatureExtractionPipeline & DisposablePipeline; if (typeof disposable.dispose === 'function') await disposable.dispose(); } catch (err) { logger.warn('[embedder] Error disposing pipeline:', err); }
         this.pipeline = null;
       }
 
@@ -738,8 +741,9 @@ export class Embedder {
           this.pipeline = null;
         } else {
           try {
-            if (typeof (this.pipeline as any).dispose === 'function') {
-              await (this.pipeline as DisposablePipeline).dispose();
+            const disposable = this.pipeline as FeatureExtractionPipeline & DisposablePipeline;
+            if (typeof disposable.dispose === 'function') {
+              await disposable.dispose();
             }
           } catch (err) {
             logger.warn('[embedder] Error during pipeline dispose:', err);

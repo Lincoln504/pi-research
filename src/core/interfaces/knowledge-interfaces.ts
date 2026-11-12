@@ -3,6 +3,7 @@
  */
 
 import type { IService } from '../service-registry.ts';
+import type { IStateManager } from './state-manager-interfaces.ts';
 
 /**
  * Single document record in the knowledge store
@@ -11,7 +12,7 @@ export interface StoreDocument {
   url: string;
   text: string;
   content?: string;
-  metadata: Record<string, any>;
+  metadata: Record<string, unknown>;
   timestamp: number;
   workspace?: string;
   is_global?: boolean;
@@ -34,6 +35,8 @@ export interface HFEnv {
   backends: {
     onnx: ONNXRuntimeEnv;
   };
+  /** Older transformers.js versions exposed the ONNX env at the top level. */
+  onnx?: ONNXRuntimeEnv;
 }
 
 /**
@@ -56,7 +59,7 @@ export interface EmbedderOptions {
   batchSize?: number;
   charsPerToken?: number;
   documentPrefix?: string;
-  stateManager?: any; // To avoid circular dependency with IStateManager
+  stateManager?: IStateManager; // type-only import — no runtime cycle
   useCache?: boolean;
 }
 
@@ -72,7 +75,7 @@ export interface IngestionItem {
   url: string;
   markdown: string;
   content?: string;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }
 
 /**
@@ -112,7 +115,7 @@ export interface IKnowledgeStore extends IService {
   count(): Promise<number>;
   search(query: string, options?: { limit?: number }): Promise<StoreDocument[]>;
   findRelevantUrls(query: string, options?: { limit?: number }): Promise<StoreUrlEntry[]>;
-  rebuildDocument(url: string): Promise<{ text: string; description: string | null; metadata: Record<string, any>; ageDays?: number } | null>;
+  rebuildDocument(url: string): Promise<{ text: string; description: string | null; metadata: Record<string, unknown>; ageDays?: number } | null>;
   findDocumentsByUrl(url: string): Promise<StoreDocument[]>;
   findByUrl(url: string): Promise<StoreDocument[]>;
   countScoped(workspace?: string): Promise<{ local: number; global: number; projects: number }>;

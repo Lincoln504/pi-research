@@ -80,6 +80,18 @@ export async function assertReadAllowed(cwd: string, absolutePath: string): Prom
   }
 }
 
+/**
+ * True if a path (relative to the confined root, or absolute) names a credential
+ * directory segment or a credential/secret file basename. Shared by the read
+ * guard and the confined grep tool so both refuse the same names.
+ */
+export function isDeniedPathName(name: string): boolean {
+  const segments = name.split(sep);
+  if (segments.some((s) => DENIED_SEGMENTS.has(s.toLowerCase()))) return true;
+  const base = normalizeName(basename(name));
+  return !ALLOWED_ENV_TEMPLATE.test(base) && DENIED_BASENAME.test(base);
+}
+
 export function createGuardedReadOperations(cwd: string): ReadOperations {
   return {
     access: async (p) => {

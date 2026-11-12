@@ -156,43 +156,61 @@ function pretty(obj: unknown): string {
 export function makeProgressObserver(): HeadlessObserverOptions {
   return {
     enableLogging: false,
-    onProgress: (event: string, data?: any) => {
+    onProgress: (event: string, data?: unknown) => {
+      // Structural view of the progress payload; each event carries a
+      // different shape, so the fields are optional and string/number-typed
+      // at the point of use.
+      const d = data as {
+        plan?: { researchers?: unknown[] };
+        slots?: number;
+        maxWaitMs?: number;
+        round?: number;
+        queries?: unknown[];
+        id?: string;
+        name?: string;
+        error?: string;
+        action?: string;
+        tokens?: number;
+        cost?: number;
+        result?: string;
+        message?: string;
+      } | undefined;
       switch (event) {
         case 'planning_success':
-          toStderr(`  • plan: ${data?.plan?.researchers?.length ?? '?'} researcher(s)\n`);
+          toStderr(`  • plan: ${d?.plan?.researchers?.length ?? '?'} researcher(s)\n`);
           break;
         case 'run_queued':
           toStderr(
-            `  • queued: ${data?.slots ?? '?'} concurrent run(s) already active — waiting up to ` +
-              `${Math.round((data?.maxWaitMs ?? 0) / 1000)}s for a slot…\n`,
+            `  • queued: ${d?.slots ?? '?'} concurrent run(s) already active — waiting up to ` +
+              `${Math.round((d?.maxWaitMs ?? 0) / 1000)}s for a slot…\n`,
           );
           break;
         case 'round_start':
-          toStderr(`  • round ${data?.round}\n`);
+          toStderr(`  • round ${d?.round}\n`);
           break;
         case 'search_start':
           // "N queries", not "N query/s" — the old `query/${n===1?'':'s'}` form rendered a
           // COUNT as what reads unmistakably as a RATE ("45 query/s"), so a burst that was
           // in fact 45 queries looked like 45 per second and then appeared frozen. It also
           // emitted a bare trailing slash ("1 query/") in the singular.
-          toStderr(`  • search burst: ${data?.queries?.length ?? 0} ${(data?.queries?.length ?? 0) === 1 ? 'query' : 'queries'}\n`);
+          toStderr(`  • search burst: ${d?.queries?.length ?? 0} ${(d?.queries?.length ?? 0) === 1 ? 'query' : 'queries'}\n`);
           break;
         case 'researcher_start':
-          toStderr(`  • researcher ${data?.id}: ${data?.name}\n`);
+          toStderr(`  • researcher ${d?.id}: ${d?.name}\n`);
           break;
         case 'researcher_failure':
-          toStderr(`  • researcher ${data?.id} failed: ${data?.error}\n`);
+          toStderr(`  • researcher ${d?.id} failed: ${d?.error}\n`);
           break;
         case 'evaluation_decision':
-          toStderr(`  • evaluator: ${data?.action}\n`);
+          toStderr(`  • evaluator: ${d?.action}\n`);
           break;
         case 'tokens_consumed': {
           // A truthiness check on cost used to gate this whole line, so a model with
           // an all-zero price table suppressed the TOKEN count as well — the run
           // looked like it consumed nothing. Tokens stand on their own; cost is
           // appended whenever it is a number, including 0.
-          const consumed = Number(data?.tokens ?? 0);
-          const costVal = typeof data?.cost === 'number' ? data.cost : undefined;
+          const consumed = Number(d?.tokens ?? 0);
+          const costVal = typeof d?.cost === 'number' ? d.cost : undefined;
           if (consumed > 0 || costVal !== undefined) {
             const costPart = costVal === undefined ? '' : ` ($${costVal.toFixed(4)})`;
             toStderr(`  • tokens: ${consumed}${costPart}\n`);
@@ -200,7 +218,7 @@ export function makeProgressObserver(): HeadlessObserverOptions {
           break;
         }
         case 'complete': {
-          toStderr(`  • complete (${data?.result?.length ?? 0} chars)\n`);
+          toStderr(`  • complete (${d?.result?.length ?? 0} chars)\n`);
           // Degradation signal for callers that read stderr (the agent skill
           // does): a run that completes but is weakly grounded or retrieved no
           // sources at all looks identical to a healthy run on exit code and
@@ -208,7 +226,7 @@ export function makeProgressObserver(): HeadlessObserverOptions {
           // degraded reports (1 citation / 0 sources) with nothing on stderr to
           // distinguish them. The markers are the synthesis service's own
           // notices, appended by ensureCitedLinks.
-          const reportText = typeof data?.result === 'string' ? data.result : '';
+          const reportText = typeof d?.result === 'string' ? d.result : '';
           if (reportText.includes('No web sources were successfully retrieved') ||
               reportText.includes('None of the links above could be verified')) {
             toStderr('  • WARNING: no web sources could be retrieved — the report is unverified\n');
@@ -218,7 +236,7 @@ export function makeProgressObserver(): HeadlessObserverOptions {
           break;
         }
         case 'error':
-          toStderr(`  • error: ${data?.message}\n`);
+          toStderr(`  • error: ${d?.message}\n`);
           break;
         default:
           // Other granular events are intentionally silent to keep output clean.

@@ -54,7 +54,7 @@ export interface IService {
   /**
    * Initialize the service (called before first use)
    */
-  initialize?(ctx?: any): Promise<void> | void;
+  initialize?(ctx?: unknown): Promise<void> | void;
 
   /**
    * Dispose the service (called during shutdown)
@@ -111,7 +111,7 @@ const initializationContext = new AsyncLocalStorage<string>();
  * Centralized service container for dependency injection
  */
 export class ServiceContainer {
-  private services: Map<string, ServiceRegistration<any>> = new Map();
+  private services: Map<string, ServiceRegistration<IService>> = new Map();
   private dependencies: Map<string, Set<string>> = new Map();
   public isDisposing: boolean = false;
   // The single in-flight disposeAll() run. Only reset() JOINS it (awaiting teardown
@@ -120,7 +120,7 @@ export class ServiceContainer {
   private _disposalPromise: Promise<void> | null = null;
   public isReady: boolean = false;
   public cwd: string = process.cwd();
-  public config: any = null;
+  public config: unknown = null;
   private readonly defaultOptions: Required<ServiceContainerOptions>;
 
   constructor(options: ServiceContainerOptions = {}) {
@@ -225,7 +225,7 @@ export class ServiceContainer {
   /**
    * Get a service instance, initializing it if necessary
    */
-  async get<T extends IService>(name: string, ctx?: any): Promise<T> {
+  async get<T extends IService>(name: string, ctx?: unknown): Promise<T> {
     if (this.isDisposing) {
       throw new Error(`Cannot get service '${name}' during container disposal`);
     }
@@ -419,7 +419,10 @@ export class ServiceContainer {
         }
 
         if (registration.instance && registration.instance.dispose) {
-          await registration.instance.dispose().catch((err: unknown) => {
+          // dispose() may return a bare void (non-async implementation) — normalize to a
+          // promise so the catch handler always applies.
+          const disposal = Promise.resolve(registration.instance.dispose());
+          await disposal.catch((err: unknown) => {
             logger.warn(`[ServiceContainer] Error disposing service '${name}':`, err);
           });
         }
@@ -462,7 +465,10 @@ export class ServiceContainer {
 
         // Dispose old instance if present
         if (registration.instance && registration.instance.dispose) {
-          await registration.instance.dispose().catch((err: unknown) => {
+          // dispose() may return a bare void (non-async implementation) — normalize to a
+          // promise so the catch handler always applies.
+          const disposal = Promise.resolve(registration.instance.dispose());
+          await disposal.catch((err: unknown) => {
             logger.warn(`[ServiceContainer] Error disposing old service '${name}':`, err);
           });
         }
@@ -731,7 +737,7 @@ export class ServiceContainer {
    */
   private async _initializeService<T extends IService>(
     registration: ServiceRegistration<T>,
-    ctx?: any
+    ctx?: unknown
   ): Promise<T> {
     let instance: T | null = null;
     try {
@@ -831,7 +837,7 @@ export function replaceService<T extends IService>(
 /**
  * Convenience function to get a service
  */
-export function getService<T extends IService>(name: string, ctx?: any, container: ServiceContainer = globalServiceContainer): Promise<T> {
+export function getService<T extends IService>(name: string, ctx?: unknown, container: ServiceContainer = globalServiceContainer): Promise<T> {
   return container.get<T>(name, ctx);
 }
 
@@ -866,9 +872,10 @@ export function isServiceInitialized(name: string, container: ServiceContainer =
 /**
  * Helper to extract a service container from a context object, if present.
  */
-export function tryGetServiceContainerFromCtx(ctx: any): ServiceContainer {
-  if (ctx?.container && typeof ctx.container.get === 'function' && typeof ctx.container.register === 'function') {
-    return ctx.container;
+export function tryGetServiceContainerFromCtx(ctx: unknown): ServiceContainer {
+  const container = (ctx as { container?: { get?: unknown; register?: unknown } } | undefined)?.container;
+  if (container && typeof container.get === 'function' && typeof container.register === 'function') {
+    return container as unknown as ServiceContainer;
   }
   return globalServiceContainer;
 }

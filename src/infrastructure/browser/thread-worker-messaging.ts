@@ -11,6 +11,7 @@ import { redactSecrets } from '../../utils/log-utils.ts';
 import { safeUnref } from '../../utils/safe-unref.ts';
 import { MAX_HTML_SIZE, MAX_PDF_SIZE } from '../../web-research/scraper-types.ts';
 import { isProxyHopAddress } from './proxy-prefs.ts';
+import type { BrowserContext, Download, Page } from 'playwright-core';
 
 /**
  * Mutex lock to serialize page creation. Playwright/Firefox can deadlock if newPage()
@@ -28,10 +29,10 @@ const PAGE_CREATION_HARD_RELEASE_MS = 5 * 60 * 1000;
  * newPage() on that SAME context is exactly what pageCreationLock exists to
  * prevent, so any call for this context is rejected fast (without ever
  * calling newPage()) until the stuck call actually settles and clears this. */
-let wedgedContext: any = null;
+let wedgedContext: BrowserContext | null = null;
 
 /** Exported for unit testing of the page-creation mutex's timeout behavior. */
-export async function createPageSafe(context: any): Promise<any> {
+export async function createPageSafe(context: BrowserContext): Promise<Page> {
   let release!: () => void;
   const nextLock = new Promise<void>(resolve => { release = resolve; });
   const currentLock = pageCreationLock;
@@ -95,7 +96,7 @@ export async function createPageSafe(context: any): Promise<any> {
     if (timeoutId) clearTimeout(timeoutId);
     // The timeout (or another error) won the race. If newPage() later resolves,
     // close that orphaned page so it doesn't accumulate in the long-lived context.
-    pagePromise.then((p: any) => { try { p?.close?.(); } catch { /* already gone */ } }).catch(() => {});
+    pagePromise.then((p) => { try { void p.close().catch(() => {}); } catch { /* already gone */ } }).catch(() => {});
     throw err;
   }
 }
@@ -126,7 +127,7 @@ function parseTimeoutMs(envVar: string | undefined, def: number): number {
 /**
  * Log to debug file
  */
-function logToDebugFile(level: string, ...args: any[]): void {
+function logToDebugFile(level: string, ...args: unknown[]): void {
   const logFile = process.env['PI_RESEARCH_LOG_FILE'];
   if (!logFile) return;
   // Match the main-process logger: WARN/ERROR are always recorded (crash diagnostics);
@@ -159,7 +160,7 @@ function logToDebugFile(level: string, ...args: any[]): void {
  * Setup mocking for the browser context if configured via environment variables.
  * This is used in CI to make integration tests fast and reliable without hitting real networks.
  */
-export async function setupMocking(context: any): Promise<void> {
+export async function setupMocking(context: BrowserContext): Promise<void> {
   const mockSearch = process.env['PI_RESEARCH_MOCK_SEARCH'] === 'true';
   const mockScrape = process.env['PI_RESEARCH_MOCK_SCRAPE'] === 'true';
 
@@ -167,7 +168,7 @@ export async function setupMocking(context: any): Promise<void> {
 
   logToDebugFile('INFO', `[Worker-${workerId}] Setting up browser mocking (Search: ${mockSearch}, Scrape: ${mockScrape})`);
 
-  await context.route('**', (route: any, request: any) => {
+  await context.route('**', (route, request) => {
     const urlStr = request.url();
     let url: URL;
     try {
@@ -264,13 +265,20 @@ export async function setupMocking(context: any): Promise<void> {
 /**
  * Extract search results from DuckDuckGo Lite page
  */
-async function extractSearchResults(page: any): Promise<any[]> {
+/** One DuckDuckGo search result row. */
+interface SearchHit {
+  title: string;
+  url: string;
+  content: string;
+}
+
+async function extractSearchResults(page: Page): Promise<SearchHit[]> {
   return await page.evaluate(() => {
-    const found: any[] = [];
+    const found: SearchHit[] = [];
     // document is available in browser context (callback runs in the page)
     // eslint-disable-next-line no-undef
-    const links = Array.from(document.querySelectorAll('a.result-link, a.result__a'));
-    links.forEach((link: any) => {
+    const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('a.result-link, a.result__a'));
+    links.forEach((link) => {
       // lite layout: <a class="result-link"> inside a <tr>; the snippet lives in
       // the NEXT sibling <tr>'s td.result-snippet (each result is a two-row pair:
       // link row + snippet row). Fall back to inside-row for robustness.
@@ -320,7 +328,7 @@ async function extractSearchResults(page: any): Promise<any[]> {
  * rejects with 'Target closed', which runTask's catch already maps back to the
  * task timeout. Fire-and-forget, `{ once }` so the listener cannot outlive the task.
  */
-function bindTaskAbortToPage(page: any, signal?: AbortSignal): void {
+function bindTaskAbortToPage(page: Page, signal?: AbortSignal): void {
   if (!signal) return;
   const onAbort = () => { page.close().catch(() => {}); };
   if (signal.aborted) onAbort();
@@ -328,10 +336,10 @@ function bindTaskAbortToPage(page: any, signal?: AbortSignal): void {
 }
 
 export async function executeSearchTask(
-  _context: any,
+  _context: BrowserContext,
   query: string,
   signal?: AbortSignal
-): Promise<{ results: any[]; jitter: number }> {
+): Promise<{ results: SearchHit[]; jitter: number }> {
   const page = await createPageSafe(_context);
   const SEARCH_TIMEOUT = parseTimeoutMs(process.env['PI_RESEARCH_SEARCH_TIMEOUT_MS'], 45000);
   page.setDefaultTimeout(SEARCH_TIMEOUT);
@@ -403,7 +411,7 @@ export async function executeSearchTask(
             page.waitForNavigation({ waitUntil: 'domcontentloaded' }),
             nextButton.click(),
           ]);
-          const seen = new Set(results.map((r: any) => r.url));
+          const seen = new Set(results.map((r) => r.url));
           for (const r of await extractSearchResults(page)) {
             if (!seen.has(r.url)) {
               seen.add(r.url);
@@ -413,8 +421,8 @@ export async function executeSearchTask(
         } else {
           logToDebugFile('DEBUG', `[Worker-${workerId}] SCRAPE_SECOND_PAGE: no next-page control (single page of results) for: ${query}`);
         }
-      } catch (err: any) {
-        logToDebugFile('WARN', `[Worker-${workerId}] SCRAPE_SECOND_PAGE: page-2 fetch failed (keeping page-1 results) for: ${query} — ${err?.message || String(err)}`);
+      } catch (err: unknown) {
+        logToDebugFile('WARN', `[Worker-${workerId}] SCRAPE_SECOND_PAGE: page-2 fetch failed (keeping page-1 results) for: ${query} — ${err instanceof Error ? err.message : String(err)}`);
       }
     }
 
@@ -428,7 +436,7 @@ export async function executeSearchTask(
 
     return { results, jitter };
   } catch (error) {
-    await page.close().catch((err: any) => logToDebugFile('DEBUG', `[ThreadWorker] Swallowed page close/wait error: ${err.message || String(err)}`));
+    await page.close().catch((err: unknown) => logToDebugFile('DEBUG', `[ThreadWorker] Swallowed page close/wait error: ${err instanceof Error ? err.message : String(err)}`));
     throw error;
   }
 }
@@ -536,7 +544,7 @@ const PDF_REFETCH_TIMEOUT_MS = 90_000;
  * subresource TOCTOU window the request-time check already accepts.
  */
 async function refetchPdfBody(
-  page: any,
+  page: Page,
   url: string,
   validateForWorker: (u: string) => Promise<unknown>,
   signal?: AbortSignal,
@@ -569,7 +577,7 @@ async function refetchPdfBody(
   // follow — report it as the HTTP outcome it is rather than reading a redirect body.
   if (!response.ok?.()) throw new Error(`HTTP ${status}`);
 
-  const declared = parseInt(String((await response.headersArray?.() ?? []).find?.((h: any) => String(h.name).toLowerCase() === 'content-length')?.value ?? ''), 10);
+  const declared = parseInt(String((await response.headersArray?.() ?? []).find?.((h) => String(h.name).toLowerCase() === 'content-length')?.value ?? ''), 10);
   if (Number.isFinite(declared) && declared > MAX_PDF_SIZE) {
     throw new Error(`PDF too large (${Math.round(declared / 1024 / 1024)}MB, max 100MB)`);
   }
@@ -598,9 +606,9 @@ async function refetchPdfBody(
  * equivalent here.
  */
 async function readPdfDownload(
-  download: any,
+  download: Download,
   url: string,
-  page: any,
+  page: Page,
   pendingAddrChecks: Array<Promise<void>>,
   getPoisonedError: () => Error | null,
 ): Promise<{ contentType: string; bufferB64: string; jitter: number }> {
@@ -657,7 +665,7 @@ async function readPdfDownload(
  * Execute a scrape task
  */
 export async function executeScrapeTask(
-  _context: any,
+  _context: BrowserContext,
   url: string,
   signal?: AbortSignal
 ): Promise<{ contentType: string; html?: string; bufferB64?: string; jitter: number }> {
@@ -700,7 +708,7 @@ export async function executeScrapeTask(
   // the PDF branch below was never reached and the document was lost even though the
   // bytes had already arrived. Captured here so the goto catch can finish the scrape
   // from the downloaded file instead of failing the URL.
-  let pendingDownload: any = null;
+  let pendingDownload: Download | null = null;
 
   try {
     logToDebugFile('DEBUG', `[Worker-${workerId}] Starting scrape for: ${url}`);
@@ -721,7 +729,7 @@ export async function executeScrapeTask(
     // preserves mocking while actually gating each request.
     const { validateUrlForSSRF: validateForWorker, validateUrlForSSRFSync: validateForWorkerSync } =
       await import('../../web-research/scraper-utils.ts');
-    await page.route('**', async (route: any, req: any) => {
+    await page.route('**', async (route, req) => {
       const reqUrl: string = req.url();
       // Only http(s) requests can reach a private host over the network; in-page
       // data:/blob:/about: schemes are not an SSRF vector and must pass through
@@ -776,7 +784,7 @@ export async function executeScrapeTask(
     // the scrape: close the page (aborting the load) and fail with a 'Fetch blocked:' error,
     // which isBenignScrapeFailure classifies as an expected per-URL outcome (debug, not ERROR).
     let finalMainFrameAddr: Promise<{ ipAddress?: string } | null> = Promise.resolve(null);
-    page.on('response', (resp: any) => {
+    page.on('response', (resp) => {
       try {
         if (resp.request().resourceType() === 'document' && resp.frame() === page.mainFrame()) {
           finalMainFrameAddr = resp.serverAddr().catch(() => null);
@@ -852,7 +860,7 @@ export async function executeScrapeTask(
     // A navigation the server marks as an attachment never becomes a document: Firefox
     // routes it to the download manager and goto() rejects. Record the Download object
     // so the goto catch below can read the bytes that already arrived.
-    page.on('download', (d: any) => { pendingDownload ??= d; });
+    page.on('download', (d) => { pendingDownload ??= d; });
 
     // High-fidelity wait: try domcontentloaded first for speed
     let response;
@@ -1019,7 +1027,7 @@ export async function executeScrapeTask(
                       html.includes('<noscript>');
 
     if (needsWait) {
-      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch((err: any) => logToDebugFile('DEBUG', `[ThreadWorker] Swallowed page close/wait error: ${err.message || String(err)}`));
+      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch((err: unknown) => logToDebugFile('DEBUG', `[ThreadWorker] Swallowed page close/wait error: ${err instanceof Error ? err.message : String(err)}`));
       html = await page.content();
     }
 
@@ -1057,7 +1065,7 @@ export async function executeScrapeTask(
     await page.close();
     return { contentType, html, jitter };
   } catch (error) {
-    await page.close().catch((err: any) => logToDebugFile('DEBUG', `[ThreadWorker] Swallowed page close/wait error: ${err.message || String(err)}`));
+    await page.close().catch((err: unknown) => logToDebugFile('DEBUG', `[ThreadWorker] Swallowed page close/wait error: ${err instanceof Error ? err.message : String(err)}`));
     // An early-abort-triggered page.close() (oversized PDF, or SSRF poisoning) makes
     // the in-flight goto/content()/body() reject with 'Target closed'; report the
     // actual reason (a benign-classified failure) instead of that secondary teardown
@@ -1086,7 +1094,7 @@ const HEALTH_FALLBACK_URL = 'https://example.com/';
  * Execute a health check attempt against a given URL (defaults to the search provider).
  */
 async function executeHealthCheckAttempt(
-  _context: any,
+  _context: BrowserContext,
   navTimeoutMs: number,
   url: string = HEALTH_PRIMARY_URL,
   signal?: AbortSignal
@@ -1111,7 +1119,7 @@ async function executeHealthCheckAttempt(
     await page.close();
     return { success: !!title, navMs };
   } catch (error) {
-    await page.close().catch((err: any) => logToDebugFile('DEBUG', `[ThreadWorker] Swallowed page close/wait error: ${err.message || String(err)}`));
+    await page.close().catch((err: unknown) => logToDebugFile('DEBUG', `[ThreadWorker] Swallowed page close/wait error: ${err instanceof Error ? err.message : String(err)}`));
     throw error;
   }
 }
@@ -1120,7 +1128,7 @@ async function executeHealthCheckAttempt(
  * Execute a health check task
  */
 export async function executeHealthCheck(
-  _context: any,
+  _context: BrowserContext,
   initMs: number,
   signal?: AbortSignal
 ): Promise<{ success: boolean; navMs: number }> {

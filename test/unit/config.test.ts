@@ -233,6 +233,16 @@ describe('config (refactored)', () => {
       expect(userWrite).not.toContain('PI_RESEARCH_QUICK_RESEARCH');
     });
 
+    it('persists SINGLE_RESEARCHER so it round-trips (regression: saveConfig allowlist)', () => {
+      // SINGLE_RESEARCHER is user-scoped (not in LOCAL_SCOPE_KEYS), so it rides the user-scope
+      // env write. The one-agent keep-the-cache mode is a global preference, not a
+      // per-directory override.
+      vi.mocked(fs.writeFileSync).mockClear();
+      saveConfig({ ...DEFAULTS, SINGLE_RESEARCHER: true }, 'user');
+      const userWrite = vi.mocked(fs.writeFileSync).mock.calls[0]![1] as string;
+      expect(userWrite).toContain('PI_RESEARCH_SINGLE_RESEARCHER=true');
+    });
+
     it('user scope with changedKeys writes ONLY those keys and preserves other existing lines', () => {
       vi.mocked(fs.existsSync).mockReturnValue(true);
       vi.mocked(fs.readFileSync).mockReturnValue(

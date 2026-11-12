@@ -19,8 +19,11 @@ function isTaskFailureResult(result: unknown): boolean {
 export interface QueuedTask<T> {
     type: TaskType;
     fn: () => Promise<T>;
-    resolve: (val: T) => void;
-    reject: (err: any) => void;
+    // Method syntax (not a function property): method parameters are bivariant, so a
+    // QueuedTask<T> is assignable to QueuedTask<unknown> and the shared queues can
+    // hold tasks of any T.
+    resolve(val: T): void;
+    reject(err: unknown): void;
     signal?: AbortSignal;
 }
 
@@ -34,9 +37,9 @@ export interface QueuedTask<T> {
  * long-running scrapes.
  */
 export class PriorityTaskQueue {
-    private searchQueue: QueuedTask<any>[] = [];
-    private healthcheckQueue: QueuedTask<any>[] = [];
-    private scrapeQueue: QueuedTask<any>[] = [];
+    private searchQueue: QueuedTask<unknown>[] = [];
+    private healthcheckQueue: QueuedTask<unknown>[] = [];
+    private scrapeQueue: QueuedTask<unknown>[] = [];
     private activeCount = 0;
     private maxTotalConcurrency: number;
     private readonly maxQueueDepth: number;
@@ -93,7 +96,7 @@ export class PriorityTaskQueue {
                 if (signal && onAbort) signal.removeEventListener('abort', onAbort);
                 resolve(val);
             };
-            const wrappedReject = (err: any) => {
+            const wrappedReject = (err: unknown) => {
                 if (signal && onAbort) signal.removeEventListener('abort', onAbort);
                 reject(err);
             };
@@ -129,7 +132,7 @@ export class PriorityTaskQueue {
         return this.maxTotalConcurrency;
     }
 
-    private removeFromQueue(task: QueuedTask<any>): boolean {
+    private removeFromQueue(task: QueuedTask<unknown>): boolean {
         const queues = [this.healthcheckQueue, this.searchQueue, this.scrapeQueue];
         for (const q of queues) {
             const idx = q.indexOf(task);
@@ -144,7 +147,7 @@ export class PriorityTaskQueue {
     private process() {
         // Fill available slots
         while (this.activeCount < this.maxTotalConcurrency) {
-            let task: QueuedTask<any> | undefined;
+            let task: QueuedTask<unknown> | undefined;
             
             if (this.healthcheckQueue.length > 0) {
                 task = this.healthcheckQueue.shift();
@@ -169,7 +172,7 @@ export class PriorityTaskQueue {
         }
     }
 
-    private async runTask(task: QueuedTask<any>) {
+    private async runTask(task: QueuedTask<unknown>) {
         // Double check abortion right before incrementing activeCount (redundant but safe)
         if (task.signal?.aborted) {
             task.reject(new Error(`Task ${task.type} aborted before starting`));
@@ -200,7 +203,7 @@ export class PriorityTaskQueue {
             // Prevent an unhandled rejection if abort wins the race and fn() rejects later.
             fnPromise.catch(() => { /* handled via the race below or abandoned on abort */ });
 
-            let result: any;
+            let result: unknown;
             if (task.signal) {
                 const abortPromise = new Promise<never>((_, rej) => {
                     onAbort = () => rej(new Error(`Task ${task.type} aborted while running`));

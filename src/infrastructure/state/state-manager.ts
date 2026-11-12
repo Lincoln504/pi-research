@@ -497,14 +497,14 @@ export class StateManager {
   // ==================== GPU Lock API ====================
 
   public async acquireGpuLock(sessionId?: string, timeoutMs?: number): Promise<boolean> {
-    return this.gpuResourceService.acquireGpuLock(this.updateState.bind(this) as any, sessionId, timeoutMs);
+    return this.gpuResourceService.acquireGpuLock(this.updateState.bind(this), sessionId, timeoutMs);
   }
 
   public async releaseGpuLock(pid?: number): Promise<void> {
-    await this.gpuResourceService.releaseGpuLock(this.updateState.bind(this) as any, pid);
+    await this.gpuResourceService.releaseGpuLock(this.updateState.bind(this), pid);
   }
 
-  public async getGpuOwner(): Promise<SingletonState['gpuOwner'] | null> {
+  public async getGpuOwner(): Promise<NonNullable<SingletonState['gpuOwner']> | null> {
     const state = await this.readState();
     return state.gpuOwner || null;
   }

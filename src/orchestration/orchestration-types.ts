@@ -3,7 +3,7 @@
  */
 
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
-import type { Model } from '@earendil-works/pi-ai';
+import type { Api, Model } from '@earendil-works/pi-ai';
 import type { ResearcherConfig } from '../core/service-interfaces.ts';
 import type { IPlanningService } from '../core/interfaces/planning-interfaces.ts';
 import type { StoreUrlEntry } from '../core/interfaces/knowledge-interfaces.ts';
@@ -24,7 +24,7 @@ export interface RunResearcherOptions {
   query: string;
   complexity: 1 | 2 | 3;
   ctx: ExtensionContext;
-  model: Model<any>;
+  model: Model<Api>;
   researchConfig: Config;
   planningService: IPlanningService;
   observer?: ResearchObserver;

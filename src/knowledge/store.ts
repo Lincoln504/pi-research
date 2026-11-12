@@ -111,7 +111,7 @@ export class KnowledgeStore implements IKnowledgeStore {
   // rather than as "no migration in flight").
   private manifestLoadState: 'absent' | 'loaded' | 'corrupt' = 'absent';
   private isClosing = false;
-  private activeWrites = new Set<Promise<any>>();
+  private activeWrites = new Set<Promise<unknown>>();
   // Last recorded model/schema migration (persisted in the store manifest).
   // Compared against the incoming migration target to detect alternating-model
   // thrash against a shared dbDir (see the alternation warn in openInternal).
@@ -328,10 +328,10 @@ export class KnowledgeStore implements IKnowledgeStore {
           let storedModel = schema.metadata.get('embedding_model');
           let storedVersion = schema.metadata.get('schema_version');
 
-          if (typeof storedModel === 'object' && storedModel !== null && 'byteLength' in (storedModel as any)) {
+          if (typeof storedModel === 'object' && storedModel !== null && 'byteLength' in (storedModel as object)) {
             storedModel = new TextDecoder().decode(storedModel as unknown as Uint8Array);
           }
-          if (typeof storedVersion === 'object' && storedVersion !== null && 'byteLength' in (storedVersion as any)) {
+          if (typeof storedVersion === 'object' && storedVersion !== null && 'byteLength' in (storedVersion as object)) {
             storedVersion = new TextDecoder().decode(storedVersion as unknown as Uint8Array);
           }
 
@@ -347,9 +347,10 @@ export class KnowledgeStore implements IKnowledgeStore {
           // below before creating any table.
           if (!isModelMismatch) {
             const vectorField = schema.fields.find(f => f.name === 'vector');
-            if (vectorField && (vectorField.type as any).constructor.name === 'FixedSizeList') {
-              const dim = (vectorField.type as any).listSize;
-              if (this.embedder.getDimension() === null) {
+            const vectorType = vectorField?.type as { constructor?: { name?: string }; listSize?: number } | undefined;
+            if (vectorField && vectorType?.constructor?.name === 'FixedSizeList') {
+              const dim = vectorType.listSize;
+              if (typeof dim === 'number' && this.embedder.getDimension() === null) {
                 this.embedder.setDimension(dim);
                 logger.debug(`[store] Extracted dimension ${dim} from existing table schema`);
               }
@@ -577,7 +578,7 @@ export class KnowledgeStore implements IKnowledgeStore {
         const batchRows = await this.table.query().limit(batchSize).offset(i).toArray();
 
         const batchDocs = batchRows.flatMap(row => {
-          let metadata: Record<string, any> = {};
+          let metadata: Record<string, unknown> = {};
           try { metadata = JSON.parse(row.metadata as string); } catch {
             logger.warn('[store] Skipping row with corrupted metadata during re-embed migration');
           }
@@ -1153,7 +1154,7 @@ export class KnowledgeStore implements IKnowledgeStore {
     // 2. Format for web
     // We use a compact format to keep the JSON size manageable
     const exportData = results.map(r => {
-      let metadata: Record<string, any> = {};
+      let metadata: Record<string, unknown> = {};
       try {
         metadata = JSON.parse(r.metadata as string);
       } catch {
@@ -1195,7 +1196,7 @@ export class KnowledgeStore implements IKnowledgeStore {
     return this.findDocumentsByUrl(url);
   }
 
-  async rebuildDocument(url: string): Promise<{ text: string; description: string | null; metadata: Record<string, any>; ageDays?: number } | null> {
+  async rebuildDocument(url: string): Promise<{ text: string; description: string | null; metadata: Record<string, unknown>; ageDays?: number } | null> {
     // Runs mid-research (scrape cache lookup); coordinate with close() so a teardown
     // can't free the native handle while this query is in flight.
     return this.trackOperation('rebuildDocument', null, async () => {
@@ -1245,7 +1246,7 @@ export class KnowledgeStore implements IKnowledgeStore {
     // LanceDB's fragment-scan order is not insertion order, so without this a
     // non-zero chunk sorting first would silently return just that one
     // chunk's own fragment in place of the full document.
-    const chunkIndexOf = (row: any): number => {
+    const chunkIndexOf = (row: { metadata?: unknown; timestamp?: unknown }): number => {
       try {
         const parsed = JSON.parse(row.metadata as string);
         return typeof parsed.chunkIndex === 'number' ? parsed.chunkIndex : 0;
@@ -1253,7 +1254,7 @@ export class KnowledgeStore implements IKnowledgeStore {
         return 0;
       }
     };
-    results.sort((a: any, b: any) => {
+    results.sort((a: { metadata?: unknown; timestamp?: unknown }, b: { metadata?: unknown; timestamp?: unknown }) => {
       const tsDiff = Number(b.timestamp) - Number(a.timestamp);
       return tsDiff !== 0 ? tsDiff : chunkIndexOf(a) - chunkIndexOf(b);
     });

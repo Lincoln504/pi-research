@@ -10,7 +10,7 @@ import {
     type AgentSessionEvent,
     type AgentToolResult,
 } from '@earendil-works/pi-coding-agent';
-import { type Model } from '@earendil-works/pi-ai';
+import { type Api, type Model } from '@earendil-works/pi-ai';
 import { injectCurrentDate } from '../core/llm/inject-date.ts';
 import { loadPrompt } from '../core/llm/prompts.ts';
 import { recordLlmUsage } from '../utils/llm-usage.ts';
@@ -35,12 +35,12 @@ import type { SystemResearchState } from './deep-research-types.ts';
 
 export interface QuickResearchOrchestratorOptions {
   ctx: ExtensionContext;
-  model: Model<any>;
+  model: Model<Api>;
   query: string;
   sessionId: string;
   researchId: string;
   observer?: ResearchObserver | HeadlessObserverOptions;
-  onUpdate?: (update: AgentToolResult<any>) => void;
+  onUpdate?: (update: AgentToolResult<unknown>) => void;
   config?: Config;
   excludeTools?: string[];
   initialLinks?: string[];
@@ -282,7 +282,7 @@ export class QuickResearchOrchestrator {
                 const msg = event.message as unknown as ResearchMessage;
                 if (msg?.['role'] !== 'assistant') return;
 
-                const rawUsage = msg['usage'] as any;
+                const rawUsage = msg['usage'];
                 if (rawUsage) {
                     const { tokens, cost } = recordLlmUsage(resolvedModel, rawUsage, {
                         component: 'quick_researcher',

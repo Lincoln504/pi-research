@@ -411,7 +411,7 @@ export function getLogger(sessionId?: string): Logger {
 }
 
 export function setLogger(loggerInstance: Logger, sessionId?: string): void {
-  if (loggerInstance && !(loggerInstance as any)[LOGGER_BRAND]) {
+  if (loggerInstance && !loggerInstance[LOGGER_BRAND]) {
     throw new Error('setLogger must be called with a Logger instance, not the wrapper.');
   }
   if (sessionId) {

@@ -163,12 +163,19 @@ export class ResearchSynthesisService implements IService {
    * @param id - Report identifier (typically "round.researcherId")
    * @param report - The researcher's report content
    */
-  storeReport(sessionId: string, id: string, report: string): void {
-    // Split the coverage digest off the head of the report here, at the single point every
-    // report enters the system. Downstream consumers — citation normalization, the
-    // synthesis corpus, the fallback synthesis, the knowledge store — then see a body with
-    // no routing metadata in it, unchanged from before this protocol existed.
-    const { digest, body } = splitCoverageDigest(report);
+  storeReport(sessionId: string, id: string, report: string, digest?: string): void {
+    // In the raw-scrape synthesis flow the "report" is the researcher's raw tool results,
+    // which carry no embedded digest; the digest then arrives explicitly from the
+    // researcher's final message. When no explicit digest is given, fall back to splitting
+    // it off the report head (the pre-raw-scrape behavior), so this stays the single entry
+    // point for every report that enters the system and downstream consumers — citation
+    // normalization, the synthesis corpus, the fallback synthesis, the knowledge store —
+    // see a body with no routing metadata in it.
+    const explicit = digest?.trim();
+    const { digest: splitDigest, body } = explicit
+      ? { digest: '', body: report }
+      : splitCoverageDigest(report);
+    const finalDigest = explicit || splitDigest;
     this.getSessionReports(sessionId).set(id, body);
 
     // Storing the same id twice REPLACES the report, so it must replace the digest too.
@@ -177,12 +184,12 @@ export class ResearchSynthesisService implements IService {
     // then route on findings that were superseded. Delete on absence so the derived digest
     // (which reads the current body) takes over instead.
     let sessionDigests = this.digests.get(sessionId);
-    if (digest) {
+    if (finalDigest) {
       if (!sessionDigests) {
         sessionDigests = new Map<string, string>();
         this.digests.set(sessionId, sessionDigests);
       }
-      sessionDigests.set(id, digest);
+      sessionDigests.set(id, finalDigest);
     } else if (sessionDigests) {
       sessionDigests.delete(id);
       if (sessionDigests.size === 0) this.digests.delete(sessionId);

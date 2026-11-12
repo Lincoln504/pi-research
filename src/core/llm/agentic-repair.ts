@@ -14,7 +14,7 @@
  * catch below for why a timeout is not retried where a validation failure is).
  */
 
-import type { Model, AssistantMessage, SimpleStreamOptions, ModelThinkingLevel } from '@earendil-works/pi-ai';
+import type { Api, Model, AssistantMessage, Message, SimpleStreamOptions, ModelThinkingLevel } from '@earendil-works/pi-ai';
 import { logger } from '../../logger.ts';
 import { extractJson } from '../../utils/json-utils.ts';
 import { withTimeout, getLlmTimeoutMs } from './llm-timeout.ts';
@@ -28,7 +28,7 @@ import { Value } from 'typebox/value';
  */
 export interface JsonRepairOptions {
   /** The model to use for the repair pass */
-  model: Model<any>;
+  model: Model<Api>;
   /** Original user prompt or context for the repair */
   context?: string;
   /** Optional schema for validation after repair */
@@ -65,8 +65,8 @@ export interface JsonRepairOptions {
  * LLM completion function compatible with `completeSimple` (see ./pi-ai-completion.ts).
  */
 export type LlmCompleter = (
-  model: Model<any>,
-  context: { systemPrompt?: string; messages: any[] },
+  model: Model<Api>,
+  context: { systemPrompt?: string; messages: Message[] },
   options?: SimpleStreamOptions
 ) => Promise<AssistantMessage>;
 
@@ -79,7 +79,7 @@ export type LlmCompleter = (
  * @param options - Repair options
  * @returns Salvaged object or null if repair fails
  */
-export async function repairJsonWithLlm<T = any>(
+export async function repairJsonWithLlm<T = unknown>(
   text: string,
   completer: LlmCompleter,
   // headers values are string | null to match pi-ai's ProviderHeaders — a null
@@ -185,7 +185,7 @@ Return ONLY the valid JSON object. No prose before or after.`;
         const coerced = Value.Convert(schema, salvaged);
         if (!Value.Check(schema, coerced)) {
           const errors = [...Value.Errors(schema, coerced)];
-          const errorDetail = errors.map((e: any) => `${e.path}: ${e.message}`).join(', ');
+          const errorDetail = errors.map((e: { path?: unknown; message?: string }) => `${e.path}: ${e.message}`).join(', ');
           logger.warn(`[${serviceName}] Salvage attempt ${attempt} succeeded but validation failed: ${errorDetail}. Salvaged: ${JSON.stringify(salvaged)}, Coerced: ${JSON.stringify(coerced)}`);
           
           if (attempt < maxAttempts) {

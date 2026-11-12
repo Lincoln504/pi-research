@@ -28,11 +28,13 @@ import type {
   ToolDefinition,
   AgentToolResult,
   ExtensionContext,
+  AgentToolUpdateCallback,
 } from '@earendil-works/pi-coding-agent';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { completeSimple } from '../core/llm/pi-ai-completion.ts';
-import type { Model } from '@earendil-works/pi-ai';
+import type { Api, Model } from '@earendil-works/pi-ai';
+import type { ExtendedExtensionContext } from '../types/extension-context.ts';
 import { recordLlmUsage } from '../utils/llm-usage.ts';
 import { buildSafeOptions, validateAndExtractText, buildConstrainedSubmitTool, completeSimpleStructured } from '../core/llm/llm-utils.ts';
 import { getService, tryGetServiceContainerFromCtx } from '../core/service-registry.ts';
@@ -156,7 +158,7 @@ function showKnowledgeSearchWidget(ctx: ExtensionContext): void {
   knowledgeWidgetRefCount++;
   try {
     const panelFactory = createKnowledgeSearchPanel();
-    ctx.ui.setWidget(KNOWLEDGE_WIDGET_ID, panelFactory as any, { placement: 'aboveEditor' });
+    ctx.ui.setWidget(KNOWLEDGE_WIDGET_ID, panelFactory, { placement: 'aboveEditor' });
   } catch (err) {
     logger.debug(`[research-knowledge-search] Failed to show TUI widget: ${err}`);
   }
@@ -173,7 +175,7 @@ function hideKnowledgeSearchWidget(ctx: ExtensionContext): void {
   knowledgeWidgetRefCount = Math.max(0, knowledgeWidgetRefCount - 1);
   if (knowledgeWidgetRefCount > 0) return;
   try {
-    ctx.ui.setWidget(KNOWLEDGE_WIDGET_ID, undefined as any, { placement: 'aboveEditor' });
+    ctx.ui.setWidget(KNOWLEDGE_WIDGET_ID, undefined, { placement: 'aboveEditor' });
   } catch (err) {
     logger.debug(`[research-knowledge-search] Failed to hide TUI widget: ${err}`);
   }
@@ -347,11 +349,11 @@ import { frameUntrustedReport } from '../utils/untrusted-notice.ts';
  * Resolve the model to use for the background synthesis LLM.
  * Priority: explicit modelId → RESEARCH_MODEL → ctx.model → fallback
  */
-function resolveSynthesisModel(ctx: ExtensionContext, config: Config): { model?: Model<any>; error?: string } {
+function resolveSynthesisModel(ctx: ExtensionContext, config: Config): { model?: Model<Api>; error?: string } {
   try {
     const model = resolveResearchModel({
       modelRegistry: ctx.modelRegistry,
-      hostModel: ctx.model as Model<any>,
+      hostModel: ctx.model,
       cwd: ctx.cwd,
       config,
     });
@@ -452,7 +454,7 @@ export function splitPromptAtUserTurn(template: string): { system: string; user:
 
 /** Exported for unit testing of the transient-retry loop. */
 export async function runBackgroundExtraction(
-  model: Model<any>,
+  model: Model<Api>,
   // headers values are string | null (pi-ai's ProviderHeaders) — forwarded
   // to completeSimple's own SimpleStreamOptions.headers unchanged.
   auth: { apiKey: string; headers?: Record<string, string | null> },
@@ -538,7 +540,7 @@ export async function runBackgroundExtraction(
       const response = structured.response;
 
       // Track token and cost metrics for the background synthesis call
-      recordLlmUsage(model, (response as any).usage, { component: 'knowledge_search' });
+      recordLlmUsage(model, response.usage, { component: 'knowledge_search' });
 
       // Tool-call arguments are re-serialized so the SAME parse → coerce →
       // validate pipeline below runs for both outcomes; text passes through
@@ -574,7 +576,7 @@ export async function runBackgroundExtraction(
     // Log why validation failed
     try {
       const errors = [...Value.Errors(ResearchKnowledgeSynthesisResponseSchema, extracted.value)];
-      const errorDetail = errors.map((e: any) => `${e.path}: ${e.message}`).join(', ');
+      const errorDetail = errors.map((e: { path?: unknown; message?: string }) => `${e.path}: ${e.message}`).join(', ');
       logger.debug(`[research-knowledge-search] Schema validation failed: ${errorDetail}`);
     } catch (validationErr) {
       logger.debug(`[research-knowledge-search] TypeBox validation error: ${validationErr}`);
@@ -638,7 +640,7 @@ export async function runBackgroundExtraction(
  * Exported for unit testing.
  */
 export async function triageRelevantUrls(
-  model: Model<any>,
+  model: Model<Api>,
   // headers values are string | null (pi-ai's ProviderHeaders) — forwarded
   // to completeSimple's own SimpleStreamOptions.headers unchanged.
   auth: { apiKey: string; headers?: Record<string, string | null> },
@@ -704,7 +706,7 @@ export async function triageRelevantUrls(
         'knowledge-relevance-triage',
       );
 
-      recordLlmUsage(model, (response as any).usage, { component: 'knowledge_triage' });
+      recordLlmUsage(model, response.usage, { component: 'knowledge_triage' });
 
       responseText = validateAndExtractText(response, 'Knowledge Triage');
       break;
@@ -905,7 +907,7 @@ export function createResearchKnowledgeSearchTool(iface?: ConfigInterface): Tool
       _toolCallId: string,
       params: unknown,
       signal: AbortSignal | undefined,
-      _onUpdate: any,
+      _onUpdate: AgentToolUpdateCallback<unknown> | undefined,
       ctx: ExtensionContext,
     ): Promise<AgentToolResult<unknown>> {
       const startTime = Date.now();
@@ -1058,8 +1060,8 @@ export function createResearchKnowledgeSearchTool(iface?: ConfigInterface): Tool
           // Cache/session-affinity hint only (keeps repeated calls on the same warmed
           // replica) — same resolution research-config.ts uses, since this tool has no
           // researchId of its own to key on. ctx.sessionId is read defensively: it is
-          // not on every host's ExtensionContext shape, hence the `as any`.
-          (ctx as any).sessionId || ctx.sessionManager?.getSessionId(),
+          // not on every host's ExtensionContext shape, hence the cast.
+          (ctx as ExtendedExtensionContext).sessionId || ctx.sessionManager?.getSessionId(),
         );
 
         const durationMs = Date.now() - startTime;

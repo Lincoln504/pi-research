@@ -11,6 +11,7 @@ import { describe, it, expect } from 'vitest';
 import {
   splitCoverageDigest,
   deriveCoverageDigest,
+  buildFallbackDigest,
   formatDigestsForRouter,
   MAX_DIGEST_CHARS,
 } from '../../../src/utils/coverage-digest.ts';
@@ -147,6 +148,30 @@ describe('deriveCoverageDigest', () => {
 
   it('counts zero sources for an ungrounded report', () => {
     expect(deriveCoverageDigest('Some prose with no sources at all.')).toContain('Sources: 0');
+  });
+});
+
+describe('buildFallbackDigest', () => {
+  it('states the goal as the covered topic and the scrape count as the source count', () => {
+    const digest = buildFallbackDigest('establish the release timeline', 7);
+    expect(digest).toContain('Covered: establish the release timeline');
+    expect(digest).toContain('Sources: 7');
+    expect(digest).toContain('Gaps: unknown');
+  });
+
+  it('does not read the tool name as the topic (the noisy-derive failure mode)', () => {
+    // The failure this exists to fix: deriveCoverageDigest on a raw-scrape body reads the
+    // first line as the tool name ("scrape") and the citation count as 0. The fallback
+    // must never present a tool name as the topic.
+    const digest = buildFallbackDigest('research the X framework', 3);
+    expect(digest).not.toContain('Covered: scrape');
+    expect(digest).not.toContain('Sources: 0');
+  });
+
+  it('handles an empty goal', () => {
+    const digest = buildFallbackDigest('', 2);
+    expect(digest).toContain('unknown — no goal recorded');
+    expect(digest).toContain('Sources: 2');
   });
 });
 

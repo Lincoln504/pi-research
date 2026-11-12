@@ -233,10 +233,25 @@ export async function captureStdio<T>(
   const fd1SyncDecoder = new TextDecoder();
   const fd2SyncDecoder = new TextDecoder();
 
-  // Save originals
-  const originalStderrWrite = process.stderr.write;
-  const originalStdoutWrite = process.stdout.write;
+  // Save originals. Node types the stock write() as an overload whose callback
+  // position is a plain callback (no BufferEncoding union), so a direct
+  // assignment to StdioWriteFn fails; the structural cast is the honest shape.
+  const originalStderrWrite = process.stderr.write as unknown as StdioWriteFn;
+  const originalStdoutWrite = process.stdout.write as unknown as StdioWriteFn;
   const originalFsWriteSync = fs.writeSync;
+
+  // The shapes of the write functions installed below. Node types the stock
+  // write() with `any` chunk/encoding/callback, so these are directly
+  // assignable to process.stdout/stderr.write and fs.writeSync.
+  type StdioWriteFn = (
+    chunk: string | Uint8Array,
+    // `string` rather than BufferEncoding: the global encoding union is not
+    // importable from 'node:buffer' in this @types/node, and a wider parameter
+    // keeps the replacement assignable to the original write signature.
+    encodingOrCb?: string | ((err?: Error | null) => void),
+    callback?: (err?: Error | null) => void,
+  ) => boolean;
+  type FsWriteSyncFn = (fd: number, chunk: string | Uint8Array, ...args: unknown[]) => number;
   const originalConsole = {
     log: console.log,
     info: console.info,
@@ -281,7 +296,7 @@ export async function captureStdio<T>(
   console.debug = createConsolePatch('debug', logFile, hasSufficientDiskSpace);
 
   // Patch stderr.write
-  (process.stderr.write as any) = (chunk: string | Uint8Array, encodingOrCb?: any, callback?: any) => {
+  (process.stderr.write as StdioWriteFn) = (chunk: string | Uint8Array, encodingOrCb?: string | ((err?: Error | null) => void), callback?: (err?: Error | null) => void) => {
     const cb = typeof encodingOrCb === 'function' ? encodingOrCb : callback;
     const message = typeof chunk === 'string' ? chunk : stderrDecoder.decode(chunk, { stream: true });
 
@@ -318,7 +333,7 @@ export async function captureStdio<T>(
   };
 
   // Patch stdout.write
-  (process.stdout.write as any) = (chunk: string | Uint8Array, encodingOrCb?: any, callback?: any) => {
+  (process.stdout.write as StdioWriteFn) = (chunk: string | Uint8Array, encodingOrCb?: string | ((err?: Error | null) => void), callback?: (err?: Error | null) => void) => {
     const message = typeof chunk === 'string' ? chunk : stdoutDecoder.decode(chunk, { stream: true });
     
     // Native log patterns or plain text that we want to divert from TUI
@@ -382,7 +397,7 @@ export async function captureStdio<T>(
   try {
     const descriptor = Object.getOwnPropertyDescriptor(fs, 'writeSync');
     if (!descriptor || (descriptor.writable || descriptor.set)) {
-      fs.writeSync = (fd: number, chunk: any, ...args: any[]) => {
+      (fs.writeSync as FsWriteSyncFn) = (fd: number, chunk: string | Uint8Array, ...args: unknown[]) => {
         if (fd === 1 || fd === 2) {
           const fdDecoder = fd === 1 ? fd1SyncDecoder : fd2SyncDecoder;
           const message = typeof chunk === 'string' ? chunk : fdDecoder.decode(chunk, { stream: true });
@@ -395,7 +410,7 @@ export async function captureStdio<T>(
           // fdDecoder for the completing chunk) must be skipped explicitly to
           // avoid writing an empty log entry on every mid-character split.
           if (fd === 2 && message.length === 0) {
-            return (typeof chunk === 'string' ? Buffer.from(chunk).length : (chunk as any).length);
+            return (typeof chunk === 'string' ? Buffer.from(chunk).length : chunk.length);
           }
 
           const isNative = isNativeLog(message);
@@ -409,7 +424,7 @@ export async function captureStdio<T>(
 
           if (shouldDivert) {
             if (!hasSufficientDiskSpace()) {
-              return (typeof chunk === 'string' ? Buffer.from(chunk).length : (chunk as any).length);
+              return (typeof chunk === 'string' ? Buffer.from(chunk).length : chunk.length);
             }
             
             const timestamp = new Date().toISOString();
@@ -422,10 +437,10 @@ export async function captureStdio<T>(
             try {
               fs.appendFileSync(logFile, `${safeJsonStringify(entry)}\n`);
             } catch { /* ignore */ }
-            return (typeof chunk === 'string' ? Buffer.from(chunk).length : (chunk as any).length);
+            return (typeof chunk === 'string' ? Buffer.from(chunk).length : chunk.length);
           }
         }
-        return (originalFsWriteSync as any).apply(fs, [fd, chunk, ...args]);
+        return (originalFsWriteSync as FsWriteSyncFn).apply(fs, [fd, chunk, ...args]);
       };
     }
   } catch (_e) { /* ignore */ }

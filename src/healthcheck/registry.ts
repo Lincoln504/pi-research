@@ -8,7 +8,7 @@ export interface HealthCheckStatus {
   healthy: boolean;
   durationMs: number;
   error?: string;
-  diagnostic?: Record<string, any>;
+  diagnostic?: Record<string, unknown>;
   timestamp: string;
 }
 
@@ -18,7 +18,7 @@ export interface SystemHealth {
   timestamp: string;
 }
 
-export type HealthCheckFn = (options?: { force?: boolean }) => Promise<{ healthy: boolean; error?: string; diagnostic?: Record<string, any> }>;
+export type HealthCheckFn = (options?: { force?: boolean }) => Promise<{ healthy: boolean; error?: string; diagnostic?: Record<string, unknown> }>;
 
 interface RegisteredCheck {
   name: string;
@@ -67,7 +67,7 @@ export class HealthCheckRegistry implements IHealthRegistryService {
 
       let timeoutId: NodeJS.Timeout | undefined;
       try {
-        const timeoutPromise = new Promise<{ healthy: boolean; error?: string; diagnostic?: Record<string, any> }>((_, reject) => {
+        const timeoutPromise = new Promise<{ healthy: boolean; error?: string; diagnostic?: Record<string, unknown> }>((_, reject) => {
           timeoutId = setTimeout(() => reject(new Error(`Health check timed out after ${registeredCheck.timeoutMs}ms`)), registeredCheck.timeoutMs);
           // Don't let a pending health-check timer keep the event loop alive and
           // delay process exit if the check itself rejects (race jumps to catch,
@@ -76,7 +76,7 @@ export class HealthCheckRegistry implements IHealthRegistryService {
         });
 
         const checkPromise = registeredCheck.check(options);
-        checkPromise.catch((err: any) => logger.debug(`[HealthCheck] Background check rejection: ${err instanceof Error ? err.message : String(err)}`));
+        checkPromise.catch((err: unknown) => logger.debug(`[HealthCheck] Background check rejection: ${err instanceof Error ? err.message : String(err)}`));
         const result = await Promise.race([checkPromise, timeoutPromise]);
 
         status.healthy = result.healthy;

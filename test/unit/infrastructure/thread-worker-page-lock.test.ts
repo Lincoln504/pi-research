@@ -14,6 +14,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { BrowserContext } from 'playwright-core';
 import { createPageSafe } from '../../../src/infrastructure/browser/thread-worker-messaging.ts';
 
 describe('createPageSafe — mutex release timing', () => {
@@ -28,7 +29,7 @@ describe('createPageSafe — mutex release timing', () => {
   it('does not let a queued caller start newPage() while the timed-out prior call is still pending', async () => {
     let resolveFirstPage!: (page: unknown) => void;
     const firstPagePromise = new Promise((resolve) => { resolveFirstPage = resolve; });
-    const contextA = { newPage: vi.fn(() => firstPagePromise) };
+    const contextA = { newPage: vi.fn(() => firstPagePromise) } as unknown as BrowserContext;
 
     const firstCall = createPageSafe(contextA);
     // Suppress the unhandled-rejection warning for the eventual timeout —
@@ -36,7 +37,7 @@ describe('createPageSafe — mutex release timing', () => {
     firstCall.catch(() => {});
     await vi.advanceTimersByTimeAsync(0);
 
-    const contextB = { newPage: vi.fn(async () => ({ id: 'page-b' })) };
+    const contextB = { newPage: vi.fn(async () => ({ id: 'page-b' })) } as unknown as BrowserContext;
     const secondCall = createPageSafe(contextB);
 
     // Advance past the 60s timeout: firstCall's own race rejects with the
@@ -60,8 +61,8 @@ describe('createPageSafe — mutex release timing', () => {
   });
 
   it('releases promptly on the ordinary (non-timeout) path so queued callers are not delayed', async () => {
-    const contextA = { newPage: vi.fn(async () => ({ id: 'page-a' })) };
-    const contextB = { newPage: vi.fn(async () => ({ id: 'page-b' })) };
+    const contextA = { newPage: vi.fn(async () => ({ id: 'page-a' })) } as unknown as BrowserContext;
+    const contextB = { newPage: vi.fn(async () => ({ id: 'page-b' })) } as unknown as BrowserContext;
 
     const firstPage = await createPageSafe(contextA);
     expect(firstPage).toEqual({ id: 'page-a' });
@@ -80,7 +81,7 @@ describe('createPageSafe — mutex release timing', () => {
     // newPage() call) until the stuck call actually settles.
     let resolveFirstPage!: (page: unknown) => void;
     const firstPagePromise = new Promise((resolve) => { resolveFirstPage = resolve; });
-    const contextA = { newPage: vi.fn(() => firstPagePromise) };
+    const contextA = { newPage: vi.fn(() => firstPagePromise) } as unknown as BrowserContext;
 
     const firstCall = createPageSafe(contextA);
     firstCall.catch(() => {});
@@ -100,7 +101,7 @@ describe('createPageSafe — mutex release timing', () => {
     expect(contextA.newPage).toHaveBeenCalledTimes(1);
 
     // A call on a DIFFERENT context is unaffected — the wedge is scoped to contextA.
-    const contextB = { newPage: vi.fn(async () => ({ id: 'page-b' })) };
+    const contextB = { newPage: vi.fn(async () => ({ id: 'page-b' })) } as unknown as BrowserContext;
     await expect(createPageSafe(contextB)).resolves.toEqual({ id: 'page-b' });
 
     // Once the stuck call actually settles, contextA is no longer wedged.

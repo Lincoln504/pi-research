@@ -16,6 +16,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { BrowserContext } from 'playwright-core';
 
 import { executeScrapeTask } from '../../../src/infrastructure/browser/thread-worker-messaging.ts';
 
@@ -57,7 +58,7 @@ function makeHarness(opts: HarnessOpts = {}) {
     close: vi.fn(async () => {}),
     mainFrame: () => mainFrame,
   };
-  const context = { newPage: async () => page };
+  const context = { newPage: async () => page } as unknown as BrowserContext;
   return { context, page, bodySpy };
 }
 

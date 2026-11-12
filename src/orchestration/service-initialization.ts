@@ -77,7 +77,7 @@ export function registerOrchestrationServices(container: ServiceContainer = getS
 /**
  * Initialize all orchestration services
  */
-export async function initializeOrchestrationServices(ctx?: any, container: ServiceContainer = getServiceContainer()): Promise<{ success: boolean; initialized: string[]; failed: string[] }> {
+export async function initializeOrchestrationServices(ctx?: unknown, container: ServiceContainer = getServiceContainer()): Promise<{ success: boolean; initialized: string[]; failed: string[] }> {
   logger.log('[OrchestrationServiceInit] Initializing orchestration services...');
   
   const servicesToInit = [

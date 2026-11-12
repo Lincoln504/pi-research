@@ -23,6 +23,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { BrowserContext } from 'playwright-core';
 
 import { executeScrapeTask } from '../../../src/infrastructure/browser/thread-worker-messaging.ts';
 import { MAX_PDF_SIZE } from '../../../src/web-research/scraper-types.ts';
@@ -73,7 +74,7 @@ function makeHarness(opts: { contentType?: string; contentLength?: number } = {}
     close: vi.fn(async () => { closed = true; }),
     mainFrame: () => mainFrame,
   };
-  const context = { newPage: async () => page };
+  const context = { newPage: async () => page } as unknown as BrowserContext;
   return { context, page, bodySpy, ticksElapsed: () => ticksElapsed };
 }
 

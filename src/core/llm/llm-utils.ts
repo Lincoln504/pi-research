@@ -4,7 +4,10 @@
  * Shared logic for safe and robust LLM interactions.
  */
 
-import { clampThinkingLevel, type Model, type AssistantMessage, type SimpleStreamOptions, type ModelThinkingLevel, type Tool, type TSchema, type Context, type ToolCall } from '@earendil-works/pi-ai';
+// `TSchema` is a TypeBox type: since pi host 1.5.0, pi-ai no longer re-exports
+// TypeBox, so it is imported from `typebox` (the canonical source) directly.
+import type { TSchema } from 'typebox';
+import { clampThinkingLevel, type Api, type Model, type AssistantMessage, type SimpleStreamOptions, type ModelThinkingLevel, type Tool, type Context, type ToolCall } from '@earendil-works/pi-ai';
 import { extractText } from '../../utils/text-utils.ts';
 import { logger } from '../../logger.ts';
 import { completeSimple } from './pi-ai-completion.ts';
@@ -39,7 +42,7 @@ import { completeSimple } from './pi-ai-completion.ts';
  * @returns Fully populated SimpleStreamOptions
  */
 export function buildSafeOptions(
-  model: Model<any>,
+  model: Model<Api>,
   options: SimpleStreamOptions,
   defaultCap: number = 4096,
   thinkingLevel: ModelThinkingLevel = 'off'
@@ -130,7 +133,7 @@ export function buildConstrainedSubmitTool(name: string, description: string, pa
  * (args already parsed by pi-ai) or answered in text (fallback path).
  */
 export type StructuredCompletion =
-  | { kind: 'toolCall'; toolName: string; args: Record<string, any>; response: AssistantMessage }
+  | { kind: 'toolCall'; toolName: string; args: Record<string, unknown>; response: AssistantMessage }
   | { kind: 'text'; text: string; response: AssistantMessage };
 
 /**
@@ -146,7 +149,7 @@ export type StructuredCompletion =
  * Errors map identically to validateAndExtractText (shared assertNoLlmError).
  */
 export async function completeSimpleStructured(
-  model: Model<any>,
+  model: Model<Api>,
   context: Pick<Context, 'systemPrompt' | 'messages'>,
   tool: Tool,
   options: SimpleStreamOptions,

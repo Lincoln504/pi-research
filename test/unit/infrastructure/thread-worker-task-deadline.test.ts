@@ -24,6 +24,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { BrowserContext } from 'playwright-core';
 
 // Capture the task function poolifier is handed, so runTask can be driven directly.
 const captured = vi.hoisted(() => ({ runTask: null as null | ((d: any) => Promise<any>) }));
@@ -86,8 +87,8 @@ function makeHangingPage() {
   return page;
 }
 
-function makeContext(page: any) {
-  return { newPage: vi.fn(async () => page), close: vi.fn(async () => {}) };
+function makeContext(page: unknown): BrowserContext {
+  return { newPage: vi.fn(async () => page), close: vi.fn(async () => {}) } as unknown as BrowserContext;
 }
 
 describe('runTask hands its deadline to the work it is bounding', () => {

@@ -38,6 +38,13 @@ export const ConfigSchema = Type.Object({
   RESEARCHER_MAX_RETRY_DELAY_MS: Type.Number({ minimum: 100, maximum: 10000, default: 2000 }),
   /** Unique researcher failures that abort the entire run (default: 2, range: 1-10) */
   MAX_FAILED_RESEARCHERS: Type.Number({ minimum: 1, maximum: 10, default: 2 }),
+  /**
+   * Run research with a SINGLE sequential researcher that carries all the queries, instead
+   * of a team of parallel researchers. One session doing all the work keeps one growing,
+   * fully-cached context (each turn re-reads the prior context as a cache hit), at the cost
+   * of serial latency and a larger single context. Default: false (parallel team).
+   */
+  SINGLE_RESEARCHER: Type.Boolean({ default: false }),
   /** Target depth for recursive research (default: 1, range: 0-3; 0 = quick mode, requires QUICK_RESEARCH) */
   DEFAULT_RESEARCH_DEPTH: Type.Number({ minimum: 0, maximum: 3, default: 1 }),
   /** Opt-in gate for depth-0 (quick mode) research. When false (default), depth 0 is invisible to the agent-facing tool and any depth-0 default resolves to 1 — upstream behavior. When true, agents can pass depth: 0 and DEFAULT_RESEARCH_DEPTH=0 is honored. */
@@ -494,8 +501,8 @@ function updateProjectSettingsRegistry(mutate: (registry: Record<string, Record<
         // in the same state dir as config.env / backups).
         lockFd = fs.openSync(lockPath, 'wx', 0o600);
         break;
-      } catch (err: any) {
-        if (err.code === 'EEXIST') {
+      } catch (err: unknown) {
+        if ((err as { code?: string }).code === 'EEXIST') {
           // Stale lock check
           try {
             const stats = fs.statSync(lockPath);
@@ -967,6 +974,7 @@ export function saveConfig(config: Config, scope: 'local' | 'user' = 'local', cw
     PI_RESEARCH_MAX_RETRIES: String(config.RESEARCHER_MAX_RETRIES),
     PI_RESEARCH_RETRY_DELAY_MS: String(config.RESEARCHER_MAX_RETRY_DELAY_MS),
     PI_RESEARCH_MAX_FAILED_RESEARCHERS: String(config.MAX_FAILED_RESEARCHERS ?? DEFAULTS.MAX_FAILED_RESEARCHERS),
+    PI_RESEARCH_SINGLE_RESEARCHER: String(config.SINGLE_RESEARCHER ?? DEFAULTS.SINGLE_RESEARCHER),
     PI_RESEARCH_HEALTH_CHECK_TIMEOUT_MS: String(config.HEALTH_CHECK_TIMEOUT_MS ?? DEFAULTS.HEALTH_CHECK_TIMEOUT_MS),
     PI_RESEARCH_SEARCH_TIMEOUT_MS: String(config.SEARCH_TIMEOUT_MS),
     PI_RESEARCH_TUI_REFRESH_DEBOUNCE_MS: String(config.TUI_REFRESH_DEBOUNCE_MS),
@@ -1072,8 +1080,8 @@ export function saveConfig(config: Config, scope: 'local' | 'user' = 'local', cw
       // 0o600: owner-only, matching the 0o700 directory posture.
       lockFd = fs.openSync(lockPath, 'wx', 0o600);
       break;
-    } catch (err: any) {
-      if (err.code === 'EEXIST') {
+    } catch (err: unknown) {
+      if ((err as { code?: string }).code === 'EEXIST') {
         // Check if lock is stale (older than 30s)
         try {
           const stats = fs.statSync(lockPath);
@@ -1236,6 +1244,7 @@ export function createConfig(env: Record<string, string | undefined>, processEnv
     RESEARCHER_MAX_RETRIES: parseEnvNumber(e, 'PI_RESEARCH_MAX_RETRIES', DEFAULTS.RESEARCHER_MAX_RETRIES, 0, 5, true),
     RESEARCHER_MAX_RETRY_DELAY_MS: parseEnvNumber(e, 'PI_RESEARCH_RETRY_DELAY_MS', DEFAULTS.RESEARCHER_MAX_RETRY_DELAY_MS, 100, 10000),
     MAX_FAILED_RESEARCHERS: parseEnvNumber(e, 'PI_RESEARCH_MAX_FAILED_RESEARCHERS', DEFAULTS.MAX_FAILED_RESEARCHERS, 1, 10, true),
+    SINGLE_RESEARCHER: parseEnvBool(e, 'PI_RESEARCH_SINGLE_RESEARCHER', DEFAULTS.SINGLE_RESEARCHER),
     DEFAULT_RESEARCH_DEPTH: parseEnvNumber(e, 'PI_RESEARCH_DEFAULT_RESEARCH_DEPTH', DEFAULTS.DEFAULT_RESEARCH_DEPTH, 0, 3, true),
     QUICK_RESEARCH: parseEnvBool(e, 'PI_RESEARCH_QUICK_RESEARCH', DEFAULTS.QUICK_RESEARCH),
     MAX_SCRAPE_BATCHES: parseEnvNumber(e, 'PI_RESEARCH_MAX_SCRAPE_BATCHES', DEFAULTS.MAX_SCRAPE_BATCHES, 0, 99, true),
@@ -1287,10 +1296,10 @@ export function createConfig(env: Record<string, string | undefined>, processEnv
     DISABLED_TOOLS: parseEnvString(e, 'PI_RESEARCH_DISABLED_TOOLS', DEFAULTS.DISABLED_TOOLS),
   };
 
-  const config = { ...DEFAULTS };
+  const config: Config = { ...DEFAULTS };
   for (const [key, value] of Object.entries(raw)) {
     if (value !== undefined) {
-      (config as any)[key] = value;
+      (config as Record<string, unknown>)[key] = value;
     }
   }
 
@@ -1379,7 +1388,10 @@ export function resetConfig(): void {
 export function validateConfig(config: Config): void {
   const errors = [...Value.Errors(ConfigSchema, config)];
   if (errors.length > 0) {
-    throw new Error(`Invalid configuration: ${errors.map(e => `${(e as any).path || ''} ${e.message}`).join(', ')}`);
+    // TLocalizedValidationError carries the failing property in `instancePath` (not
+  // `path`); the old `(e as any).path` read was always undefined, dropping the path
+  // from the message.
+  throw new Error(`Invalid configuration: ${errors.map(e => `${e.instancePath || ''} ${e.message}`).join(', ')}`);
   }
 }
 

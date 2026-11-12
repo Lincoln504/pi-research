@@ -13,6 +13,7 @@ import type { ToolDefinition, AgentToolResult, ExtensionContext, AgentToolUpdate
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { scrape } from '../web-research/web-scraper.ts';
+import type { ScrapeResult } from '../web-research/types.ts';
 import type { ToolUsageTracker } from '../utils/tool-usage-tracker.ts';
 import type { SystemResearchState } from '../orchestration/deep-research-types.ts';
 import { deduplicateUrls, normalizeUrl, getCachedScrapedContent, registerResearcherScrapes, buildSessionPoolFooter } from '../utils/shared-links.ts';
@@ -119,7 +120,7 @@ export function createScrapeTool(options: {
       'PDFs are auto-detected and extracted with high fidelity.',
     ],
     parameters: ScrapeParamsSchema,
-    async execute(_callId: string, params: unknown, signal: AbortSignal, _onUpdate: AgentToolUpdateCallback<any>): Promise<AgentToolResult<unknown>> {
+    async execute(_callId: string, params: unknown, signal: AbortSignal, _onUpdate: AgentToolUpdateCallback<unknown>): Promise<AgentToolResult<unknown>> {
       const callStartTime = Date.now();
 
       // Validate BEFORE spending the budget slot — the doctrine security.ts /
@@ -281,7 +282,7 @@ export function createScrapeTool(options: {
         }
       }
 
-      let freshResults: any[];
+      let freshResults: ScrapeResult[];
       const concurrency = p.maxConcurrency || defaultConcurrency;
       
       try {

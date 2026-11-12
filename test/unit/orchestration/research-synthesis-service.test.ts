@@ -119,6 +119,27 @@ describe('ResearchSynthesisService', () => {
       expect(digest).toMatch(/unknown/i);
     });
 
+    it('stores an explicit digest verbatim when the body carries none (raw-scrape path)', () => {
+      // In the raw-scrape flow the "report" is the researcher's raw tool results, which carry
+      // no embedded digest. The digest then arrives explicitly from the researcher's final
+      // message. storeReport must store it verbatim (not split it off the body, and not
+      // derive one from the noisy raw-scrape body).
+      const explicitDigest = 'Covered: the goal\nGaps: none\nSources: 5';
+      service.storeReport('s', '1.1', '### scrape\nraw tool result body', explicitDigest);
+      // The body is stored as-is (not split — there is no embedded digest to strip).
+      expect(service.getReport('s', '1.1')).toBe('### scrape\nraw tool result body');
+      // The explicit digest is stored verbatim.
+      expect(service.getAllDigests('s').get('1.1')).toBe(explicitDigest);
+    });
+
+    it('replaces an explicit digest when the same report id is stored again', () => {
+      // Re-store replaces the digest, same as the split-off path.
+      service.storeReport('s', '1.1', 'body-a', 'Covered: A\nSources: 1');
+      service.storeReport('s', '1.1', 'body-b', 'Covered: B\nSources: 2');
+      expect(service.getReport('s', '1.1')).toBe('body-b');
+      expect(service.getAllDigests('s').get('1.1')).toBe('Covered: B\nSources: 2');
+    });
+
     it('does not create a session entry when read for an unknown id', () => {
       expect(service.getAllDigests('never-seen').size).toBe(0);
       expect(service.hasReports('never-seen')).toBe(false);

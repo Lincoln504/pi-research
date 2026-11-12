@@ -3,6 +3,7 @@
  */
 
 import type { IService } from '../service-registry.ts';
+import type { SingletonState, StateMetrics } from '../../infrastructure/types/state-types.ts';
 
 /**
  * State manager service interface
@@ -16,9 +17,9 @@ export interface IStateManager extends IService {
    * implement it; callers use `isReadOnly?.()` (absent ⇒ not read-only).
    */
   isReadOnly?(): boolean;
-  readState(): Promise<any>;
-  writeState(state: any): Promise<void>;
-  updateState(updater: (state: any) => any | Promise<any>): Promise<void>;
+  readState(): Promise<SingletonState>;
+  writeState(state: SingletonState): Promise<void>;
+  updateState(updater: (state: SingletonState) => SingletonState | Promise<SingletonState>): Promise<void>;
   addSession(sessionId: string, param: number | string): Promise<void>;
   removeSession(sessionId: string): Promise<void>;
   updateHeartbeat(sessionId: string): Promise<void>;
@@ -38,7 +39,7 @@ export interface IStateManager extends IService {
   isPidAlive(pid: number, expectedSchedulerId?: string, skipLock?: boolean): Promise<boolean>;
   acquireGpuLock(sessionId?: string, timeoutMs?: number): Promise<boolean>;
   releaseGpuLock(pid?: number): Promise<void>;
-  getGpuOwner(): Promise<any | null>;
-  getMetrics(): Promise<any>;
+  getGpuOwner(): Promise<NonNullable<SingletonState['gpuOwner']> | null>;
+  getMetrics(): Promise<StateMetrics>;
   cleanup(): Promise<void>;
 }

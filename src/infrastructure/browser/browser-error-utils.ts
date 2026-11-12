@@ -210,7 +210,12 @@ const MAX_SESSION_BREAKERS = 256;
 /**
  * Default circuit breaker configuration
  */
-const DEFAULT_BREAKER_CONFIG: any = {
+const DEFAULT_BREAKER_CONFIG: {
+    failureThreshold: number;
+    resetTimeoutMs: number;
+    name: string;
+    isTransientError: (error: unknown) => boolean;
+} = {
     // Raised from 3→8: parallel search bursts of 20 queries frequently produce
     // simultaneous timeouts on slow/CF-protected sites. A threshold of 3 caused
     // the breaker to open mid-burst, blocking all subsequent requests for the round.

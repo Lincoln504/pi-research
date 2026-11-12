@@ -10,6 +10,9 @@ import cluster from 'node:cluster';
 import * as fs from 'node:fs/promises';
 import { redactSecrets } from '../../utils/log-utils.ts';
 
+/** cluster.Worker plus the module's own guard marker, set on guarded workers. */
+type GuardedWorker = cluster.Worker & { __piIpcGuarded?: boolean };
+
 let workerId: string = '';
 
 /**
@@ -35,7 +38,7 @@ export function setupIpcErrorHandler(): void {
   if (!cluster.isWorker || !cluster.worker) {
     return;
   }
-  cluster.worker.on('error', (err: any) => {
+  cluster.worker.on('error', (err: unknown) => {
     if (isBenignClusterIpcError(err)) {
       return;
     }
@@ -54,10 +57,11 @@ export function setupIpcErrorHandler(): void {
  */
 const BENIGN_IPC_CODES = new Set(['EPIPE', 'ERR_IPC_CHANNEL_CLOSED', 'ECONNRESET']);
 
-export function isBenignClusterIpcError(err: any): boolean {
+export function isBenignClusterIpcError(err: unknown): boolean {
   if (!err) return false;
-  if (typeof err.code === 'string' && BENIGN_IPC_CODES.has(err.code)) return true;
-  const msg = String(err.message || err);
+  const e = err as { code?: string; message?: string };
+  if (typeof e.code === 'string' && BENIGN_IPC_CODES.has(e.code)) return true;
+  const msg = String(e.message || err);
   return /\b(EPIPE|ECONNRESET)\b/.test(msg) || /channel closed/i.test(msg);
 }
 
@@ -94,11 +98,11 @@ export function setupMasterIpcErrorHandler(): void {
   // cluster emits 'fork' for every worker poolifier creates, including the
   // respawns it triggers via startMinimumNumberOfWorkers() after an unexpected
   // exit — so this catches the churn-driven workers, not just the initial set.
-  cluster.on('fork', (worker) => guardClusterWorker(worker));
+  cluster.on('fork', (worker) => guardClusterWorker(worker as GuardedWorker));
 
   // Cover any workers already forked before this handler was installed.
   for (const id of Object.keys(cluster.workers ?? {})) {
-    const w = (cluster.workers as any)?.[id];
+    const w = (cluster.workers ?? {})[id] as GuardedWorker | undefined;
     if (w) guardClusterWorker(w);
   }
 
@@ -137,14 +141,15 @@ export function guardWorkerEmitReemit(): void {
   const origEmit = Worker.prototype.emit;
   if (typeof origEmit !== 'function') return;
   workerEmitOriginal = origEmit;
-  Worker.prototype.emit = function (this: any, event: string | symbol, ...args: unknown[]) {
+  Worker.prototype.emit = function (this: cluster.Worker, event: string | symbol, ...args: unknown[]) {
     if (event === 'error' && typeof this.listenerCount === 'function' && this.listenerCount('error') === 0) {
-      this.on('error', (err: any) => {
+      this.on('error', (err: unknown) => {
+        const e = err as { code?: string; message?: string; stack?: string } | undefined;
         if (isBenignClusterIpcError(err)) {
-          logToDebugFile('DEBUG', `[Master] Last-resort guard swallowed listener-less IPC error: ${err?.code || err?.message}`);
+          logToDebugFile('DEBUG', `[Master] Last-resort guard swallowed listener-less IPC error: ${e?.code || e?.message}`);
           return;
         }
-        logToDebugFile('WARN', `[Master] Last-resort guard handled listener-less worker error: ${err?.stack || err?.message || err}`);
+        logToDebugFile('WARN', `[Master] Last-resort guard handled listener-less worker error: ${e?.stack || e?.message || err}`);
       });
     }
     return origEmit.apply(this, [event, ...args]);
@@ -161,19 +166,20 @@ export function __resetWorkerEmitGuardForTests(): void {
   workerEmitGuardPatched = false;
 }
 
-function guardClusterWorker(worker: any): void {
+function guardClusterWorker(worker: GuardedWorker): void {
   if (!worker || worker.__piIpcGuarded) return;
   worker.__piIpcGuarded = true;
 
-  const guard = (err: any) => {
+  const guard = (err: unknown) => {
+    const e = err as { code?: string; message?: string; stack?: string } | undefined;
     if (isBenignClusterIpcError(err)) {
-      logToDebugFile('DEBUG', `[Master] Swallowed benign worker IPC error: ${err?.code || err?.message}`);
+      logToDebugFile('DEBUG', `[Master] Swallowed benign worker IPC error: ${e?.code || e?.message}`);
       return;
     }
     // Non-benign worker errors are independently handled by poolifier's own
     // errorHandler (which counts them and triggers pool recovery). Re-throwing
     // here would itself become an uncaughtException, so just record it.
-    logToDebugFile('WARN', `[Master] Worker error (non-IPC): ${err?.stack || err?.message || err}`);
+    logToDebugFile('WARN', `[Master] Worker error (non-IPC): ${e?.stack || e?.message || err}`);
   };
 
   worker.on('error', guard);
@@ -375,7 +381,7 @@ export function cleanupOrphanProtection(): void {
 /**
  * Log to debug file
  */
-function logToDebugFile(level: string, ...args: any[]): void {
+function logToDebugFile(level: string, ...args: unknown[]): void {
   const logFile = process.env['PI_RESEARCH_LOG_FILE'];
   if (!logFile) return;
   // Match the main-process logger: WARN/ERROR are always recorded (crash diagnostics);

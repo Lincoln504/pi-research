@@ -52,7 +52,7 @@ export class GPUResourceService implements IGPUResourceService {
     }
   }
 
-  async initialize(ctx?: any): Promise<void> {
+  async initialize(ctx?: unknown): Promise<void> {
     if (this.lifecycle === ServiceLifecycle.INITIALIZED) {
       return;
     }
@@ -152,12 +152,16 @@ export class GPUResourceService implements IGPUResourceService {
   /**
    * Acquire the global GPU lock
    */
-  async acquireGpuLock(sessionId?: string | ((updater: any) => Promise<any>), timeoutMs?: number | string, ctx?: any): Promise<boolean> {
+  async acquireGpuLock(
+    sessionId?: string | ((updater: (state: SingletonState) => SingletonState | Promise<SingletonState>) => Promise<void>),
+    timeoutMs?: number | string,
+    ctx?: unknown,
+  ): Promise<boolean> {
     // Check if we are being called by StateManager (sessionId is actually updateState function)
     if (typeof sessionId === 'function') {
-      const updateState = sessionId as any;
-      const actualSessionId = timeoutMs as any as string;
-      const actualTimeoutMs = ctx as any as number;
+      const updateState = sessionId;
+      const actualSessionId = timeoutMs as string;
+      const actualTimeoutMs = ctx as number;
       return this.performAcquireGpuLock(updateState, actualSessionId, actualTimeoutMs);
     }
 
@@ -170,15 +174,18 @@ export class GPUResourceService implements IGPUResourceService {
   /**
    * Release the global GPU lock
    */
-  async releaseGpuLock(pid?: number | ((updater: any) => Promise<any>), ctx?: any): Promise<void> {
+  async releaseGpuLock(
+    pid?: number | ((updater: (state: SingletonState) => SingletonState | Promise<SingletonState>) => Promise<void>),
+    ctx?: unknown,
+  ): Promise<void> {
     // Check if we are being called by StateManager (pid is actually updateState function)
     if (typeof pid === 'function') {
-      const updateState = pid as any;
-      const actualPid = ctx as any as number;
+      const updateState = pid;
+      const actualPid = ctx as number;
       const currentPid = this.processLifecycle!.getCurrentPid();
       const targetPid = actualPid || currentPid;
 
-      await updateState(async (state: any) => {
+      await updateState(async (state: SingletonState) => {
         if (state.gpuOwner && state.gpuOwner.pid === targetPid) {
           // Releasing our own lock decrements the re-entrant hold count and only
           // clears the owner record when the last in-process hold is released.

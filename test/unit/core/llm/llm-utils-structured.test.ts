@@ -20,7 +20,10 @@ import {
   buildConstrainedSubmitTool,
   completeSimpleStructured,
 } from '../../../../src/core/llm/llm-utils.ts';
-import { Type } from '@earendil-works/pi-ai';
+// `Type` comes from `typebox` directly: since pi host 1.5.0, pi-ai no longer
+// re-exports TypeBox (the `Type`/`Static`/`TSchema` import maps through pi-ai's
+// compat entry, but the schema-building value `Type` is canonical from typebox).
+import { Type } from 'typebox';
 
 const STUB_MODEL = { id: 'stub', provider: 'stub', api: 'openai-completions', maxTokens: 4096 } as any;
 

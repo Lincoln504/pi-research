@@ -276,7 +276,7 @@ export function registerInfrastructureServices(container: ServiceContainer = get
  * @param ctx - Optional extension context
  * @param container - Service container instance
  */
-export async function initializeInfrastructureServices(ctx?: any, container: ServiceContainer = getServiceContainer()): Promise<{ success: boolean; initialized: string[]; failed: string[] }> {
+export async function initializeInfrastructureServices(ctx?: unknown, container: ServiceContainer = getServiceContainer()): Promise<{ success: boolean; initialized: string[]; failed: string[] }> {
   logger.log('[InfrastructureServiceInit] Initializing infrastructure services...');
   
   const initialized: string[] = [];

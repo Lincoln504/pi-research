@@ -6,7 +6,7 @@
  * more specific typing for our use cases.
  */
 
-import { calculateCost, type Model } from '@earendil-works/pi-ai';
+import { calculateCost, type Api, type AnyModel, type Model, type Usage } from '@earendil-works/pi-ai';
 
 /**
  * Token usage and cost information from LLM responses
@@ -55,7 +55,7 @@ export interface ToolCallBlock {
   type: 'tool_call';
   id?: string;
   name: string;
-  arguments: any;
+  arguments: Record<string, unknown>;
 }
 
 /**
@@ -78,7 +78,7 @@ function parseTokenUsage(usage: unknown): Partial<TokenUsage> {
     return {};
   }
 
-  const obj = usage as Record<string, any>;
+  const obj = usage as Record<string, unknown>;
   const result: Partial<TokenUsage> = {};
 
   if (typeof obj['input'] === 'number') {
@@ -97,7 +97,7 @@ function parseTokenUsage(usage: unknown): Partial<TokenUsage> {
     result.totalTokens = obj['totalTokens'];
   }
   if (obj['cost'] && typeof obj['cost'] === 'object') {
-    result.cost = obj['cost'];
+    result.cost = obj['cost'] as TokenUsage['cost'];
   }
 
   return result;
@@ -126,7 +126,7 @@ function calculateTotalTokens(usage: Partial<TokenUsage>): number {
  * @param model - The model used for the call (for cost estimation)
  * @param rawUsage - The raw usage object from the LLM response
  */
-export function extractUsage(model: Model<any>, rawUsage: any): { tokens: number; cost: number; parsed: Partial<TokenUsage> } {
+export function extractUsage(model: Model<Api>, rawUsage: unknown): { tokens: number; cost: number; parsed: Partial<TokenUsage> } {
   if (!rawUsage) {
     return { tokens: 0, cost: 0, parsed: {} };
   }
@@ -135,10 +135,11 @@ export function extractUsage(model: Model<any>, rawUsage: any): { tokens: number
   const tokens = calculateTotalTokens(parsed);
 
   // Ultra-accurate cost calculation
-  let cost = parsed.cost?.total ?? rawUsage.cost?.total ?? 0;
+  const usage = rawUsage as { cost?: { total?: number } };
+  let cost = parsed.cost?.total ?? usage.cost?.total ?? 0;
   if (cost === 0 && tokens > 0) {
     try {
-      const calculatedCost = calculateCost(model, rawUsage);
+      const calculatedCost = calculateCost(model as AnyModel, usage as Usage);
       cost = calculatedCost.total;
     } catch {
       // Best-effort cost calculation; if calculateCost fails (e.g. model not in registry), keep 0.

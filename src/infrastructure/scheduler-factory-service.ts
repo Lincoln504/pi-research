@@ -22,9 +22,10 @@ export class SchedulerFactoryService implements ISchedulerFactory, IService {
   lifecycle = ServiceLifecycle.UNINITIALIZED;
   private container: ServiceContainer = getServiceContainer();
 
-  async initialize(ctx?: any): Promise<void> {
-    if (ctx?.container) {
-      this.container = ctx.container;
+  async initialize(ctx?: unknown): Promise<void> {
+    const initCtx = ctx as { container?: ServiceContainer } | undefined;
+    if (initCtx?.container) {
+      this.container = initCtx.container;
     }
     this.lifecycle = ServiceLifecycle.INITIALIZED;
   }

@@ -10,7 +10,7 @@
  * - Knowledge store integration for link descriptions
  */
 
-import type { Model } from '@earendil-works/pi-ai';
+import type { Api, Model } from '@earendil-works/pi-ai';
 import { resolveResearchModel } from '../core/llm/research-model-resolver.ts';
 import type { QueryResultWithError } from '../web-research/types.ts';
 import type { RunResearchersOptions } from './orchestration-types.ts';
@@ -64,21 +64,21 @@ export class ResearchOrchestrationService implements IResearchOrchestration {
   /**
    * Resolve the model for research based on options and config.
    */
-  async resolveResearchModel(options: ResearchOptions): Promise<Model<any>> {
+  async resolveResearchModel(options: ResearchOptions): Promise<Model<Api>> {
     const { ctx, model, config } = options;
     // If a fully-resolved model was already provided (carries both provider and
     // id), use it verbatim. Re-resolving from its id alone can land on a
     // different provider's entry that happens to share the same id — e.g. the
     // host's authed `glm-coding/glm-4.7` vs pi's built-in unauthed `zai/glm-4.7`
     // — silently dropping the provider that actually has an API key.
-    if (model && (model as any).provider && (model as any).id) {
-      return model as Model<any>;
+    if (model && model.provider && model.id) {
+      return model;
     }
     return resolveResearchModel({
       modelRegistry: ctx.modelRegistry,
       config: config || getConfig(ctx.cwd),
-      modelId: (model as any)?.id,
-      hostModel: ctx.model as Model<any>,
+      modelId: model?.id,
+      hostModel: ctx.model,
       cwd: ctx.cwd,
     });
   }
@@ -249,7 +249,7 @@ export class ResearchOrchestrationService implements IResearchOrchestration {
    *   durability lives in the LanceDB commits already made, and the next run's
    *   cleanup performs the same rebuild).
    */
-  async cleanupResearchServices(sessionId?: string, researchId?: string, ctx?: any, config?: Config, opts?: { skipStoreMaintenance?: boolean }): Promise<void> {
+  async cleanupResearchServices(sessionId?: string, researchId?: string, ctx?: unknown, config?: Config, opts?: { skipStoreMaintenance?: boolean }): Promise<void> {
     const targetId = researchId || sessionId;
     const container = tryGetServiceContainerFromCtx(ctx);
     // Use the run's RESOLVED config when the caller has it — an SDK caller's
@@ -257,7 +257,7 @@ export class ResearchOrchestrationService implements IResearchOrchestration {
     // vector stack) must govern this post-run FTS/optimize gate too. Falling back to a
     // fresh getConfig(cwd) would ignore that override and either load the native stack on
     // a platform that lacks it, or skip the rebuild a store-enabled run legitimately needs.
-    const resolvedConfig = config ?? getConfig(ctx?.cwd);
+    const resolvedConfig = config ?? getConfig((ctx as { cwd?: string } | undefined)?.cwd);
     
     // Cleanup session service
     try {
@@ -324,7 +324,7 @@ export class ResearchOrchestrationService implements IResearchOrchestration {
    * @param _ctx - Optional context for container isolation
    * @returns Map of researcher ID -> array of URLs
    */
-  async distributeSearchResults(plan: ResearchPlan, results: QueryResultWithError[], _ctx?: any): Promise<Map<string, string[]>> {
+  async distributeSearchResults(plan: ResearchPlan, results: QueryResultWithError[], _ctx?: unknown): Promise<Map<string, string[]>> {
     const startTime = Date.now();
     const queryToResults = new Map(results.map(r => [r.query, r.results || []]));
     const linkMap = new Map<string, string[]>();
@@ -355,7 +355,7 @@ export class ResearchOrchestrationService implements IResearchOrchestration {
     options: RunResearchersOptions, 
     researcherLinks?: Map<string, string[]>, 
     storeLinks?: Map<string, StoreUrlEntry[]>,
-    _ctx?: any
+    _ctx?: unknown
   ): Promise<void> {
     const { plan, options: orchestratorOptions, currentRound, signal } = options;
     const { sessionId, researchId, observer, ctx } = orchestratorOptions;
@@ -575,7 +575,7 @@ export class ResearchOrchestrationService implements IResearchOrchestration {
     config: Config,
     signal?: AbortSignal,
     onProgress?: (links: number) => void,
-    ctx?: any
+    ctx?: unknown
   ): Promise<QueryResultWithError[]> {
     const container = tryGetServiceContainerFromCtx(ctx);
     const results = await search(queries, config, signal, onProgress, container);
@@ -592,7 +592,7 @@ export class ResearchOrchestrationService implements IResearchOrchestration {
    * @param config - Research configuration
    * @param ctx - Optional extension context for container isolation
    */
-  async storeLinkDescriptions(_sessionId: string, round: number, researchId: string, config: Config, ctx?: any): Promise<void> {
+  async storeLinkDescriptions(_sessionId: string, round: number, researchId: string, config: Config, ctx?: unknown): Promise<void> {
     // Knowledge store disabled — never load the native vector stack. Mirrors the
     // gates in the quick orchestrator and scrape.ts; without this, resolving the
     // service throws on platforms lacking the native @lancedb binding (e.g. Intel
@@ -691,7 +691,7 @@ export class ResearchOrchestrationService implements IResearchOrchestration {
    * @param round - Current round number
    * @param ctx - Optional extension context for container isolation
    */
-  async checkHealth(round: number, _researchId?: string, ctx?: any, signal?: AbortSignal): Promise<void> {
+  async checkHealth(round: number, _researchId?: string, ctx?: unknown, signal?: AbortSignal): Promise<void> {
     // Round 1 is skipped because there is nothing to diagnose yet — the pool was
     // built moments earlier and no work has run through it. A consequence worth
     // stating: a complexity-1 run has exactly ONE research round, so it now never

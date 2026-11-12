@@ -13,7 +13,7 @@
 
 import type { AgentSession, ModelRegistry, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { createAgentSession, SessionManager, SettingsManager as SettingsManagerClass } from '@earendil-works/pi-coding-agent';
-import type { Model } from '@earendil-works/pi-ai';
+import type { Api, Model } from '@earendil-works/pi-ai';
 import { createResearchTools } from '../tools/index.ts';
 import { makeResourceLoader } from '../utils/make-resource-loader.ts';
 import { ToolUsageTracker, createDefaultToolLimits } from '../utils/tool-usage-tracker.ts';
@@ -27,7 +27,7 @@ import { boundSessionAbort } from './abort-utils.ts';
 
 export interface CreateResearcherSessionOptions {
   cwd: string;
-  ctxModel: Model<any> | undefined;
+  ctxModel: Model<Api> | undefined;
   modelRegistry: ModelRegistry;
   systemPrompt: string;
   extensionCtx: ExtensionContext;
@@ -52,8 +52,19 @@ export interface CreateResearcherSessionOptions {
 export interface ResolvedResearcherSession {
   session: AgentSession;
   /** The model actually used for this session (after RESEARCH_MODEL resolution). */
-  resolvedModel: Model<any>;
+  resolvedModel: Model<Api>;
 }
+
+/**
+ * Structural probe of the session's usage surface. The host's AgentSession shape can
+ * skew with pi-coding-agent versions, so both accessors are feature-detected rather
+ * than asserted; getContextUsage exists on the typed AgentSession, getUsage is the
+ * cumulative-usage fallback for hosts that expose it.
+ */
+type SessionUsageProbe = {
+  getContextUsage?: () => { tokens?: number | null } | undefined;
+  getUsage?: () => { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+};
 
 export async function createResearcherSession(options: CreateResearcherSessionOptions): Promise<ResolvedResearcherSession> {
   const {
@@ -112,8 +123,9 @@ export async function createResearcherSession(options: CreateResearcherSessionOp
         if (!sessionRef.session) return 0;
         
         // Prefer getContextUsage as it accounts for the full context window history
-        if (typeof (sessionRef.session as any).getContextUsage === 'function') {
-          const usage = (sessionRef.session as any).getContextUsage();
+        const usageSession = sessionRef.session as SessionUsageProbe | null;
+        if (typeof usageSession?.getContextUsage === 'function') {
+          const usage = usageSession.getContextUsage();
           if (usage && typeof usage.tokens === 'number') return usage.tokens;
         }
         
@@ -126,8 +138,8 @@ export async function createResearcherSession(options: CreateResearcherSessionOp
         // provider where caching works that is most of the prompt, which would leave
         // the tool layer's context gate (it divides this by contextWindowSize) reading
         // near-empty on a session that is nearly full.
-        if (typeof (sessionRef.session as any).getUsage === 'function') {
-          const usage = (sessionRef.session as any).getUsage();
+        if (typeof usageSession?.getUsage === 'function') {
+          const usage = usageSession.getUsage();
           return (
             (usage.input || 0) +
             (usage.output || 0) +

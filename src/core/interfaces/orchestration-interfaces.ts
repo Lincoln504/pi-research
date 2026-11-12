@@ -8,7 +8,7 @@ import type { ResearchPlan, ResearcherConfig } from './planning-interfaces.ts';
 import type { QueryResultWithError } from '../../web-research/types.ts';
 import type { StoreUrlEntry } from './knowledge-interfaces.ts';
 
-import type { Model } from '@earendil-works/pi-ai';
+import type { Api, Model } from '@earendil-works/pi-ai';
 import type { ExtensionContext, AgentToolResult } from '@earendil-works/pi-coding-agent';
 import type { ResearchObserver, HeadlessObserverOptions } from './observer-interfaces.ts';
 import type { SteeringMessage } from './steering-interfaces.ts';
@@ -21,9 +21,9 @@ export interface ResearchOptions {
   query: string;
   depth?: 0 | 1 | 2 | 3;
   complexity?: 1 | 2 | 3;
-  model?: Model<any>;
+  model?: Model<Api>;
   observer?: ResearchObserver | HeadlessObserverOptions;
-  onUpdate?: (update: AgentToolResult<any>) => void;
+  onUpdate?: (update: AgentToolResult<unknown>) => void;
   sessionId: string;
   researchId: string;
   config?: Config;
@@ -44,7 +44,7 @@ export interface RunResearchersOptions {
     complexity: 1 | 2 | 3;
     excludeTools?: string[];
     ctx: ExtensionContext;
-    model: Model<any>;
+    model: Model<Api>;
     config?: Config;
     observer?: ResearchObserver;
     initialLinks?: string[];
@@ -57,7 +57,12 @@ export interface RunResearchersOptions {
  * Research Synthesis Service Interface
  */
 export interface IResearchSynthesisService extends IService {
-  storeReport(researchId: string, researcherId: string, report: string): void;
+  /**
+   * Store a researcher report. `digest` is the researcher's coverage digest, passed
+   * explicitly in the raw-scrape flow where the "report" is the raw tool results (which
+   * carry no embedded digest). When omitted, the digest is split off the report head.
+   */
+  storeReport(researchId: string, researcherId: string, report: string, digest?: string): void;
   getAllReports(researchId: string): Map<string, string>;
   /** Coverage digest per stored report, derived when a researcher emitted none. */
   getAllDigests(researchId: string): Map<string, string>;
@@ -76,13 +81,13 @@ export interface IResearchSynthesisService extends IService {
  * Research Orchestration Service Interface
  */
 export interface IResearchOrchestration extends IService {
-  resolveResearchModel(options: ResearchOptions): Promise<Model<any>>;
+  resolveResearchModel(options: ResearchOptions): Promise<Model<Api>>;
   runResearch(options: ResearchOptions, signal?: AbortSignal): Promise<string>;
-  cleanupResearchServices(sessionId?: string, researchId?: string, ctx?: any, config?: Config, opts?: { skipStoreMaintenance?: boolean }): Promise<void>;
-  distributeSearchResults(plan: ResearchPlan, results: QueryResultWithError[], ctx?: any): Promise<Map<string, string[]>>;
-  runResearchers(options: RunResearchersOptions, researcherLinks?: Map<string, string[]>, storeLinks?: Map<string, StoreUrlEntry[]>, ctx?: any): Promise<void>;
-  runSearchBurst(queries: string[], config: Config, signal?: AbortSignal, onProgress?: (links: number) => void, ctx?: any): Promise<QueryResultWithError[]>;
-  storeLinkDescriptions(sessionId: string, round: number, researchId: string, config: Config, ctx?: any): Promise<void>;
+  cleanupResearchServices(sessionId?: string, researchId?: string, ctx?: unknown, config?: Config, opts?: { skipStoreMaintenance?: boolean }): Promise<void>;
+  distributeSearchResults(plan: ResearchPlan, results: QueryResultWithError[], ctx?: unknown): Promise<Map<string, string[]>>;
+  runResearchers(options: RunResearchersOptions, researcherLinks?: Map<string, string[]>, storeLinks?: Map<string, StoreUrlEntry[]>, ctx?: unknown): Promise<void>;
+  runSearchBurst(queries: string[], config: Config, signal?: AbortSignal, onProgress?: (links: number) => void, ctx?: unknown): Promise<QueryResultWithError[]>;
+  storeLinkDescriptions(sessionId: string, round: number, researchId: string, config: Config, ctx?: unknown): Promise<void>;
   // Advisory only — logs infrastructure health; research never aborts on the result.
-  checkHealth(round: number, researchId?: string, ctx?: any, signal?: AbortSignal): Promise<void>;
+  checkHealth(round: number, researchId?: string, ctx?: unknown, signal?: AbortSignal): Promise<void>;
 }

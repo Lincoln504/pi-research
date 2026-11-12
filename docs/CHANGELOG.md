@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.25] - 2026-11-08
+
+### Fixed
+
+- **Researcher `grep` was an unguarded exfiltration path (GHSA-7rfq-jc43-vw4j).** The
+  read-guard confined `read` but never `grep`: the SDK's `rg` child process reads whatever
+  path the LLM supplies, and the `path` argument is attacker-influenceable through scraped
+  content, so `grep { path: "/etc" }` read a secret outside the project and `grep` on the
+  default path read a `.env` inside it. `grep` is now confined to the project directory (the
+  search path is resolved and checked; credential directories and well-known secret files are
+  refused) and any secret-file match is stripped from the result so it never reaches the LLM
+  (`src/tools/grep.ts`, `src/tools/read-guard.ts`). A new suite pins the confinement
+  (`test/unit/tools/grep.test.ts`).
+- **`read` is removed from researcher sessions.** It had no job in a web-research session and
+  was the residual surface of the advisory; the confined `grep` is the local-file tool now
+  (`src/tools/index.ts`, `src/prompts/researcher.md`).
+
+### Changed
+
+- **pi host SDK 1.4.0 → 1.5.0** (`@earendil-works/pi-coding-agent`, `pi-ai`, `pi-tui` and their
+  lockstep siblings; the peer range `>=0.99.0 <2` is unchanged). 1.5.0 moves tool-argument
+  validation to `@earendil-works/pi-schema` and stops re-exporting TypeBox from pi-ai, so the
+  `TSchema`/`Type` imports now come from `typebox` directly; a private `getExtensionPathKey`
+  is added to the host ResourceLoader and recorded as an internal helper
+  (`src/core/pi-version.ts`, `src/core/llm/llm-utils.ts`).
+
 ## [1.7.24] - 2026-10-30
 
 ### Fixed

@@ -54,6 +54,7 @@ vi.mock('../../../src/utils/shared-links.ts', () => ({
 
 vi.mock('../../../src/utils/text-utils.ts', () => ({
   ensureAssistantResponse: vi.fn(() => 'mock researcher report content'),
+  extractToolResults: vi.fn(() => 'mock raw tool results'),
 }));
 
 vi.mock('@earendil-works/pi-ai', () => ({
@@ -357,7 +358,9 @@ describe('runResearcher', () => {
       const onResearcherComplete = vi.fn();
       const config = { id: '2', name: 'R2', goal: 'g', queries: [] };
       await runResearcher(makeOptions({ config, observer: { onResearcherComplete } as any }));
-      expect(onResearcherComplete).toHaveBeenCalledWith('2', 'mock researcher report content');
+      // Raw-scrape flow: the observer emits the stored body (the raw tool results), not
+      // the researcher's final message.
+      expect(onResearcherComplete).toHaveBeenCalledWith('2', 'mock raw tool results');
     });
 
     it('emits the STORED report body, not the raw model text', async () => {
@@ -543,10 +546,14 @@ describe('runResearcher', () => {
     it('stores the report in the synthesis service', async () => {
       await runResearcher(makeOptions());
       expect(mockStoreReport).toHaveBeenCalledOnce();
+      // The mock final message carries no digest, so the digest falls back to the clean
+      // goal+scrape-count digest (not deriveCoverageDigest on the raw-scrape body, which
+      // would read "Covered: <tool name>, Sources: 0").
       expect(mockStoreReport).toHaveBeenCalledWith(
         'test-research-id',
         expect.stringContaining('1.'), // round.id format
-        'mock researcher report content'
+        'mock raw tool results', // the raw tool results (extractToolResults)
+        expect.stringContaining('Covered: Research the topic comprehensively'),
       );
     });
 

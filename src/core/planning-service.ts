@@ -30,7 +30,7 @@ import { safeGetApiKeyAndHeaders } from './llm/model-registry-factory.ts';
 import { withTimeout } from './llm/llm-timeout.ts';
 import { retryWithBackoff, isTransientError } from '../web-research/retry-utils.ts';
 import { getConfig, type Config } from '../config.ts';
-import type { Model, Tool } from '@earendil-works/pi-ai';
+import type { Api, Model, Tool } from '@earendil-works/pi-ai';
 import { DEFAULT_MODEL_CONTEXT_WINDOW } from '../constants.ts';
 import { deriveCoverageDigest, formatDigestsForRouter } from '../utils/coverage-digest.ts';
 import {
@@ -44,6 +44,7 @@ import {
   getComplexityGuidance as _getComplexityGuidance,
   getEvaluatorComplexityGuidance as _getEvaluatorComplexityGuidance,
   getRoundPhaseGuidance as _getRoundPhaseGuidance,
+  effectiveSingleResearcher,
   parseJsonPlan as _parseJsonPlan,
   buildFallbackCoordinatorPlan as _buildFallbackCoordinatorPlan,
   capResearcherQueries as _capResearcherQueries,
@@ -384,8 +385,8 @@ export class PlanningService implements IPlanningService {
     return _buildFallbackCoordinatorPlan('PlanningService', rawText, query);
   }
 
-  capResearcherQueries(plan: ResearchPlan, complexity: 1 | 2 | 3, serviceName: string): ResearchPlan {
-    return _capResearcherQueries(plan, complexity, serviceName);
+  capResearcherQueries(plan: ResearchPlan, complexity: 1 | 2 | 3, serviceName: string, singleResearcher = false): ResearchPlan {
+    return _capResearcherQueries(plan, complexity, serviceName, singleResearcher);
   }
 
   generateResearchers(plan: ResearchPlan, query: string, complexity: 1 | 2 | 3): ResearcherConfig[] {
@@ -417,7 +418,18 @@ export class PlanningService implements IPlanningService {
     
     const maxTeamSize = this.getTeamSize(complexity);
     const queryBudget = this.getQueryBudget(complexity);
-    const complexityGuidance = this.getComplexityGuidance(complexity, maxTeamSize, queryBudget);
+    // Single-researcher mode: one agent carries all the queries, keeping one growing,
+    // fully-cached context (each turn re-reads the prior context as a cache hit). Override
+    // the team-size and complexity guidance so the plan is a single researcher with the
+    // full query budget, not a parallel team. Level 1 always runs a single researcher
+    // (the simple, fast lane); Level 2/3 follow the SINGLE_RESEARCHER flag.
+    const singleResearcher = effectiveSingleResearcher(complexity, config.SINGLE_RESEARCHER);
+    const teamSizeGuidance = singleResearcher
+      ? 'Plan **exactly ONE researcher** that covers the entire scope, carrying all the queries. Do NOT split the work across multiple researchers — one agent doing all the work keeps a single growing, fully-cached context.'
+      : `**Team size**: Plan between **1 and ${maxTeamSize} researchers**. A **single researcher is a complete, valid plan** — when the topic is focused or singular, assign just one. Add more only for genuinely distinct, non-overlapping angles; never split a narrow topic just to fill the team. (See the complexity guidance below for the default at this level.)`;
+    const complexityGuidance = singleResearcher
+      ? `**Complexity: ${complexity === 1 ? 'Level 1 (Normal)' : complexity === 2 ? 'Level 2 (Deep)' : 'Level 3 (Ultra)'}** — Plan ONE researcher with the full query budget (${queryBudget} queries) covering the entire scope. Do not split across researchers; the single agent reads every source in sequence.`
+      : this.getComplexityGuidance(complexity, maxTeamSize, queryBudget);
 
     // Inject steering if present
     let steeringSection = '';
@@ -435,6 +447,7 @@ export class PlanningService implements IPlanningService {
       root_query: query,
       additional_considerations: steeringSection,
       complexity_label: complexity === 1 ? 'Level 1 (Normal)' : complexity === 2 ? 'Level 2 (Deep)' : 'Level 3 (Ultra)',
+      team_size_guidance: teamSizeGuidance,
       max_team_size: maxTeamSize,
       query_budget: queryBudget,
       complexity_guidance: complexityGuidance,
@@ -509,7 +522,7 @@ export class PlanningService implements IPlanningService {
       );
 
       // Track usage once, on the successful attempt (failed attempts throw before here).
-      recordLlmUsage(model, (response as any).usage, { component: 'coordinator', complexity, observer });
+      recordLlmUsage(model, response.usage, { component: 'coordinator', complexity, observer });
 
       // Truncation is the #1 cause of a malformed plan: a response that hit the
       // output-token cap ends mid-JSON no matter how well it started. Log the cap
@@ -568,7 +581,7 @@ export class PlanningService implements IPlanningService {
       }
 
       // Final safety cap
-      plan = this.capResearcherQueries(plan, complexity, this.name);
+      plan = this.capResearcherQueries(plan, complexity, this.name, singleResearcher);
       // The coordinator (round 1) MUST yield runnable researchers. If the model emitted empty or
       // absent query arrays, capResearcherQueries drops them all and force-synthesizes — but at
       // round 1 there are zero reports, so that is a silent no-op run ("no summary generated",
@@ -576,7 +589,7 @@ export class PlanningService implements IPlanningService {
       // empty plan slips through. Fall back to the single-researcher plan so the run investigates.
       if (!plan.researchers || plan.researchers.length === 0) {
           logger.warn('[PlanningService] Coordinator produced no runnable researchers (empty queries); using single-researcher fallback');
-          plan = this.capResearcherQueries(this.buildFallbackCoordinatorPlan(responseText, query), complexity, this.name);
+          plan = this.capResearcherQueries(this.buildFallbackCoordinatorPlan(responseText, query), complexity, this.name, singleResearcher);
       }
       // Round 1 always delegates. `action` is optional in the parsed schema and the
       // coordinator prompt neither documents nor asks for one, so any value here is
@@ -615,7 +628,7 @@ export class PlanningService implements IPlanningService {
       }
       logger.warn('[PlanningService] Coordinator call failed transiently; building fallback plan so the run can proceed');
       let plan = this.buildFallbackCoordinatorPlan('', query);
-      plan = this.capResearcherQueries(plan, complexity, this.name);
+      plan = this.capResearcherQueries(plan, complexity, this.name, singleResearcher);
       if (plan.action !== 'synthesize') {
         plan.action = 'delegate';
       }
@@ -656,7 +669,12 @@ export class PlanningService implements IPlanningService {
     const config = options.config ?? getConfig(options.cwd);
     const promptTemplate = loadPrompt(isRouter ? 'system-lead-router' : 'system-lead-synthesizer');
 
-    const maxTeamSize = this.getTeamSize(complexity);
+    // Single-researcher mode: clamp the team size to 1 so the router plans ONE researcher
+    // per round (one growing, fully-cached context), not a parallel team. Level 1 always
+    // runs a single researcher (the simple, fast lane); Level 2/3 follow the
+    // SINGLE_RESEARCHER flag.
+    const singleResearcher = effectiveSingleResearcher(complexity, config.SINGLE_RESEARCHER);
+    const maxTeamSize = singleResearcher ? 1 : this.getTeamSize(complexity);
     const queryBudget = this.getQueryBudget(complexity);
     // Prefer the caller's live, steering-extended round budget (e.g. the
     // orchestrator's maxRounds, which grows past the base complexity-table
@@ -940,7 +958,7 @@ export class PlanningService implements IPlanningService {
 
       // Final safety cap if delegating
       if (finalPlan.action === 'delegate') {
-          const capped = this.capResearcherQueries(finalPlan, complexity, this.name);
+          const capped = this.capResearcherQueries(finalPlan, complexity, this.name, singleResearcher);
           // Mirror generatePlan's empty-after-cap guard, adapted to mid-run: a
           // delegate whose researchers ALL had empty query arrays caps to zero and
           // comes back force-synthesized — indistinguishable to the orchestrator
@@ -955,6 +973,7 @@ export class PlanningService implements IPlanningService {
                     { action: 'delegate', content: '', researchers: previousPlan.researchers },
                     complexity,
                     this.name,
+                    singleResearcher,
                   );
                   if (fallback.researchers && fallback.researchers.length > 0) {
                       logger.warn('[PlanningService] Evaluator delegated zero runnable researchers; continuing the prior agenda rather than synthesizing early');
@@ -1009,6 +1028,7 @@ export class PlanningService implements IPlanningService {
           { action: 'delegate', content: '', researchers: previousPlan.researchers },
           complexity,
           this.name,
+          singleResearcher,
         );
         this.currentPlans.set(sessionId, fallback);
         return fallback;
@@ -1097,7 +1117,7 @@ export class PlanningService implements IPlanningService {
    * the caller.
    */
   private async callLead(args: {
-    model: Model<any>;
+    model: Model<Api>;
     apiKey: string;
     headers?: Record<string, string | null>;
     signal?: AbortSignal;
@@ -1182,7 +1202,7 @@ export class PlanningService implements IPlanningService {
     );
 
     // Track usage once, on the successful attempt (failed attempts throw before here).
-    recordLlmUsage(model, (response as any).usage, { component: args.component, complexity, observer });
+    recordLlmUsage(model, response.usage, { component: args.component, complexity, observer });
     return responseText;
   }
 
@@ -1197,7 +1217,7 @@ export class PlanningService implements IPlanningService {
    * partition plus a merge for that cliff.
    */
   private async synthesizeCorpus(args: {
-    model: Model<any>;
+    model: Model<Api>;
     apiKey: string;
     headers?: Record<string, string | null>;
     signal?: AbortSignal;

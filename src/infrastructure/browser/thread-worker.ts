@@ -8,6 +8,7 @@
  */
 
 import { ClusterWorker } from 'poolifier';
+import type { BrowserContext } from 'playwright-core';
 import crypto from 'node:crypto';
 import process from 'node:process';
 
@@ -118,13 +119,13 @@ async function runTask(data: TaskData | undefined): Promise<TaskResult> {
   // Task-owned, not module-owned: acquireTaskContext() below hands back a
   // FRESH BrowserContext for this task alone, closed in the finally below —
   // never shared with a concurrent or later sibling task.
-  let taskContext: any;
+  let taskContext: BrowserContext | undefined;
   try {
     await initBrowser();
     const initMs = Date.now() - startTime;
     taskContext = await acquireTaskContext();
 
-    let result: any;
+    let result: TaskResult;
     if (type === 'search') {
       if (!query) throw new Error('Search task requires a query');
       const searchResult = await executeSearchTask(taskContext, query, abortController.signal);

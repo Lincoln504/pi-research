@@ -23,6 +23,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { BrowserContext } from 'playwright-core';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -90,7 +91,7 @@ function makeHarness(opts: { mainIp?: string | null; gotoEmits?: any[] } = {}) {
     close: vi.fn(async () => {}),
     mainFrame: () => mainFrame,
   };
-  const context = { newPage: async () => page };
+  const context = { newPage: async () => page } as unknown as BrowserContext;
   return { context, page, getRouteHandler: () => routeHandler };
 }
 

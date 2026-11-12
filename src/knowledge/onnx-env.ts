@@ -37,8 +37,8 @@ export async function initializeONNXEnv(): Promise<void> {
       envObj.backends.onnx.logLevel = 'error';
     }
     // Fallback for older transformers.js versions if any
-    if ((envObj as any).onnx) {
-      (envObj as any).onnx.logLevel = 'error';
+    if (envObj.onnx) {
+      envObj.onnx.logLevel = 'error';
     }
   } catch (e) {
     logger.debug('[embedder] Failed to set ONNX logLevel:', e);

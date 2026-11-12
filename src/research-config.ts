@@ -13,7 +13,8 @@
  * - /research-config  - Opens interactive TUI menu
  */
 
-import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import type { ExtensionAPI, ExtensionContext, KeybindingsManager } from '@earendil-works/pi-coding-agent';
+import type { ExtendedExtensionContext } from './types/extension-context.ts';
 import type { TUI } from '@earendil-works/pi-tui';
 import {
   SettingsList,
@@ -136,7 +137,7 @@ async function showInteractiveMenu(ctx: ExtensionContext, pi: ExtensionAPI): Pro
   // when unresolved) like every other call site: initGlobalTuiController unconditionally sets
   // state.piSessionId, and an undefined value there makes setInteractiveTuiActive skip
   // hideMasterWidget/refreshAllSessions — leaving the live panel stacked under the menu.
-  const piSessionId = normalizeSessionId((ctx as any).sessionId || (ctx as any).sessionManager?.getSessionId());
+  const piSessionId = normalizeSessionId((ctx as ExtendedExtensionContext).sessionId || ctx.sessionManager?.getSessionId());
   initGlobalTuiController(ctx.ui, piSessionId);
 
   const cwd = ctx.cwd || process.cwd();
@@ -355,7 +356,7 @@ async function showInteractiveMenu(ctx: ExtensionContext, pi: ExtensionAPI): Pro
   setInteractiveTuiActive(true);
   try {
     await ctx.ui.custom(
-      (_tui: TUI, theme: Theme, _kb: any, done: (val: any) => void) => {
+      (_tui: TUI, theme: Theme, _kb: KeybindingsManager, done: (val: unknown) => void) => {
         // The "[project]" tag marks settings that are saved independently per
         // directory. It is rendered in the warning (yellow) color so it stands
         // out, while the rest of the label keeps its normal/accent color. The
@@ -401,7 +402,7 @@ async function showInteractiveMenu(ctx: ExtensionContext, pi: ExtensionAPI): Pro
 
         let settingsList: SettingsList;
 
-        const wrappedDone = (val: any) => {
+        const wrappedDone = (val: unknown) => {
           done(val);
         };
 
@@ -558,7 +559,8 @@ async function showInteractiveMenu(ctx: ExtensionContext, pi: ExtensionAPI): Pro
       // setInteractiveTuiActive → hideMasterWidget), so the inline menu gets the
       // full screen and leaves no ghost rows on close — without an overlay popup.
     )
-.then(async (result: any) => {
+.then(async (result: unknown) => {
+      const resultView = result as { type?: string; action?: string } | null | undefined;
       // 1. Handle Critical Config Changes (Model/Device)
       // We do this after the TUI closes to avoid race conditions and redundant clears
       let modelChangeConfirmed = false;
@@ -566,7 +568,7 @@ async function showInteractiveMenu(ctx: ExtensionContext, pi: ExtensionAPI): Pro
         // The model change was deliberately NOT auto-saved on cycle (see the change handler):
         // it clears the knowledge store, so it needs the same explicit confirm as the other
         // destructive actions — and an Esc/cancel close must abandon it without prompting.
-        const cancelled = result?.type === 'cancel';
+        const cancelled = resultView?.type === 'cancel';
         modelChangeConfirmed = !cancelled && await ctx.ui.confirm(
           'Change Embedding Model',
           `Switch the embedding model to ${config.EMBEDDING_MODEL.split('/').pop()}? This permanently clears the current knowledge store.`,
@@ -614,8 +616,8 @@ async function showInteractiveMenu(ctx: ExtensionContext, pi: ExtensionAPI): Pro
       }
 
       // 2. Handle Actions after the TUI closes to avoid UI conflicts
-      if (result?.type === 'action') {
-        switch (result.action) {
+      if (resultView?.type === 'action') {
+        switch (resultView.action) {
           case 'health':
             await runHealthCheckAction(ctx, pi);
             break;
@@ -961,7 +963,7 @@ async function showMetricsAction(_ctx: ExtensionContext, pi: ExtensionAPI): Prom
       const prior = runHistory.slice(0, -1).slice().reverse();
       lines.push(`### Prior Runs`);
       for (const run of prior) {
-        lines.push(buildRunCompactLine(run as any));
+        lines.push(buildRunCompactLine(run));
       }
       lines.push('');
     }

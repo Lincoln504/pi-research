@@ -35,6 +35,8 @@ const HOST_INTERNAL_HELPERS = new Set([
   'discoverSystemPromptFile',
   'findSourceInfoForPath',
   'getDefaultSourceInfoForPath',
+  // 1.5.0: private to the host loader (preload path-keying), not a contract method.
+  'getExtensionPathKey',
   'isUnderPath',
   'loadCurrentExtensionSet',
   'loadExtensionFactories',

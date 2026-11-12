@@ -65,26 +65,24 @@ const MAX_DIGEST_BLOCK_CHARS = 8000;
  * a reader that does not exist — while telling the model about a "research lead" that is
  * not part of its run.
  */
-export const RESEARCHER_DIGEST_SECTION = `Your report has three parts in this exact order: a COVERAGE DIGEST block, the report body, and the CITED LINKS list.
+export const RESEARCHER_DIGEST_SECTION = `Your final message is the COVERAGE DIGEST block. Emit it and stop — do NOT write a report. The raw content you scraped is what the synthesis step reads; your job is to scrape, then account for what you covered.
 
-### Part 1 — COVERAGE DIGEST (first, mandatory)
+### COVERAGE DIGEST (mandatory)
 
-Open the report with this block, exactly as shown. The research lead reads it to decide what still needs investigating. On the round your report arrives the lead reads the digest alongside the full report and checks one against the other; on every later round it sees ONLY this digest — so anything you leave out of it is invisible to every decision after the first.
+The research lead reads this to decide what still needs investigating. On the round your work arrives the lead reads the digest alongside the raw content and checks one against the other; on every later round it sees ONLY this digest — so anything you leave out of it is invisible to every decision after the first.
 
 ${COVERAGE_DIGEST_HEADER}
 Goal: [your assigned goal, restated in one line]
 Covered: [the specific topics you actually established from sources, separated by semicolons — be concrete, name the things you found out, not the areas you looked at]
 Unsubstantiated: [claims you searched for but could not ground in any source; write "none" if there are none]
 Gaps: [what a follow-up researcher would still need to investigate on this goal; write "none" if your goal is fully covered]
-Sources: [the number of entries in your CITED LINKS list]
+Sources: [the number of URLs you scraped]
 ${COVERAGE_DIGEST_TERMINATOR}
 
 Rules for the digest:
 - Keep it under 150 words total. It is an index, not a summary — no [N] citations, no findings prose, no URLs.
 - Be honest about \`Gaps\` and \`Unsubstantiated\`. Claiming full coverage you do not have is the single most damaging thing you can write here: it argues for ending the research on this topic, and after the round it arrives there is no report left for the lead to check the claim against.
 - Write both delimiter lines exactly, in capitals, each on its own line.
-
-### Part 2 — Report body
 
 `;
 
@@ -168,6 +166,29 @@ export function splitCoverageDigest(report: string): SplitReport {
  * many sources it cited — and says plainly that the rest is unknown. A router told
  * "coverage unknown" delegates; a router told nothing assumes the gap was filled.
  */
+/**
+ * Build a clean fallback digest for a raw-scrape researcher that emitted no digest of its
+ * own.
+ *
+ * In the raw-scrape flow the report body is the researcher's raw tool results, which carry
+ * no [N] citations and open with a tool-name header — so `deriveCoverageDigest` reads the
+ * body as `Covered: <tool name>` and `Sources: 0`, actively misleading the router (it reads
+ * "0 sources" as "nothing grounded" and "covered: scrape" as the topic). This fallback
+ * instead states the two facts the executor knows directly: the researcher's assigned goal
+ * (what it was sent to cover) and how many URLs it actually scraped (its real source count).
+ *
+ * @param goal - The researcher's assigned goal
+ * @param scrapeCount - The researcher's successful-scrape count
+ */
+export function buildFallbackDigest(goal: string, scrapeCount: number): string {
+  const topic = goal.trim() || 'unknown — no goal recorded';
+  return [
+    `Covered: ${topic} (no coverage digest emitted; goal restated)`,
+    `Gaps: unknown — this researcher emitted no coverage digest`,
+    `Sources: ${scrapeCount}`,
+  ].join('\n');
+}
+
 export function deriveCoverageDigest(body: string): string {
   const citationCount = parseCitations(body).length;
 

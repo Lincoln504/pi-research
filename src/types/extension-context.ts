@@ -5,7 +5,7 @@
  * to provide type safety for additional properties that are accessed at runtime.
  */
 
-import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
+import type { ExtensionContext, SettingsManager } from '@earendil-works/pi-coding-agent';
 export type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 
 /**
@@ -21,7 +21,7 @@ export interface ExtendedExtensionContext extends ExtensionContext {
    /** Session ID (provided by extension host) */
    sessionId?: string;
    /** Settings manager (provided in some contexts) */
-   settingsManager?: any;
+   settingsManager?: SettingsManager;
    /** Current tool exclusion list */
    excludeTools?: string[];
  }

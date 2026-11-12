@@ -36,9 +36,15 @@ export class StateValidator implements IService {
     if (!Value.Check(SingletonStateSchema, coerced)) {
       // Use coerced state for error reporting to get better paths
       const errors = [...Value.Errors(SingletonStateSchema, coerced)];
-      const errorMsg = errors.map((e: any) => {
-        const path = String(e.path || 'root');
-        return `${path}: ${e.message} (${JSON.stringify(e.value)})`;
+      // TLocalizedValidationError carries the failing property in `instancePath` (not
+      // `path`); the old `(e: any).path` read was always undefined, reporting 'root'
+      // for every field.
+      const errorMsg = errors.map(e => {
+        const path = String(e.instancePath || 'root');
+        // `value` is present on most TLocalizedValidationError variants but not
+        // all; read it through a structural view so the message stays uniform.
+        const value = (e as { value?: unknown }).value;
+        return `${path}: ${e.message} (${JSON.stringify(value)})`;
       }).join(', ');
       throw new Error(`Invalid state: ${errorMsg}`);
     }

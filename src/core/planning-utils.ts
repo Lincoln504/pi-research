@@ -31,6 +31,23 @@ export function getTeamSize(complexity: 1 | 2 | 3): number {
 }
 
 /**
+ * Resolve the effective single-researcher mode for a complexity level.
+ *
+ * Level 1 (Normal) always runs a single researcher — it is the simple, fast lane, and
+ * one focused researcher handles normal-complexity queries. This is structural, not a
+ * prompt nudge: the flag cannot turn it off. Level 2 and 3 follow the
+ * `SINGLE_RESEARCHER` config flag (default false → flexible delegation; true → one
+ * researcher carrying the full team budget).
+ *
+ * This is the single source of truth for "how many researchers": the coordinator
+ * guidance, the router clamp, and the query-cap all read this, so there is no second
+ * mechanism (no per-level prompt default) that can drift from it.
+ */
+export function effectiveSingleResearcher(complexity: 1 | 2 | 3, singleResearcher: boolean): boolean {
+  return complexity === 1 ? true : singleResearcher;
+}
+
+/**
  * Get the query budget per researcher for a complexity level
  */
 export function getQueryBudget(complexity: 1 | 2 | 3): number {
@@ -53,7 +70,7 @@ export function getMaxRounds(complexity: 1 | 2 | 3): number {
  */
 export function getComplexityGuidance(complexity: 1 | 2 | 3, maxTeamSize: number, queryBudget: number): string {
   if (complexity === 1) {
-    return '**Complexity: Level 1 (Normal)**. Conduct a thorough, well-rounded investigation of the topic covering the primary angles with adequate citations. **Plan ONLY Round 1** — a single comprehensive round. **Default to a single researcher** for most Level 1 topics — one focused researcher can handle the majority of normal-complexity queries efficiently. Use 2 researchers only when the topic clearly spans two distinct, non-overlapping domains that benefit from parallel investigation. This is a ONE-SHOT effort: plan Round 1 as if it is the only round, because it should be. Only Level 2 or Level 3 research should involve multiple rounds.';
+    return '**Complexity: Level 1 (Normal)**. Conduct a thorough, well-rounded investigation of the topic covering the primary angles with adequate citations. **Plan ONLY Round 1** — a single comprehensive round. **Use ONE researcher** — one focused researcher handles normal-complexity queries. This is a ONE-SHOT effort: plan Round 1 as if it is the only round, because it should be. Only Level 2 or Level 3 research should involve multiple rounds.';
   } else if (complexity === 2) {
     return `**Complexity: Level 2 (Deep)**. **ONLY for HIGH/EXTREME research needs.** Level 2 should be reserved for topics that clearly require deeper investigation than a single comprehensive round can provide. **Plan ONLY Round 1** — a thorough, well-structured first round. Subsequent rounds are reactive and only delegated when Round 1 findings reveal clear gaps that warrant deeper or broader coverage. Do not pre-plan multiple rounds; delegate follow-ups only when Round 1 demonstrates genuine need.
 
@@ -93,7 +110,7 @@ export function getEvaluatorComplexityGuidance(complexity: 1 | 2 | 3, researchRo
 - **SYNTHESIZE when**: The primary topic is covered from multiple angles with evidence from diverse sources and no significant gaps remain that would prevent a complete answer.
 - **DELEGATE when**: Coverage is incomplete, important angles are missing, or additional sources would meaningfully strengthen the findings.
 
-**DEFAULT PATH**: Synthesize after Round 1 if the researcher produced solid coverage of the core topic. **Level 1 should almost always be a single round** — only delegate a second round when Round 1 clearly missed important angles or lacks source diversity. A single researcher is the default for Level 1 follow-up rounds — only use 2 researchers if the remaining gaps clearly span two distinct domains. Level 2 research escalation should be reserved for truly high/extreme research needs only.`;
+**DEFAULT PATH**: Synthesize after Round 1 if the researcher produced solid coverage of the core topic. **Level 1 should almost always be a single round** — only delegate a second round when Round 1 clearly missed important angles or lacks source diversity. **Use ONE researcher** for follow-up rounds. Level 2 research escalation should be reserved for truly high/extreme research needs only.`;
   } else if (complexity === 2) {
     return `**Level 2 (Deep)** - Thorough, multi-phase investigation with comprehensive citations.
 
@@ -206,7 +223,9 @@ export function parseJsonPlan(text: string): ResearchPlan {
     // 2. Validate against schema
     if (!Value.Check(ResearchPlanSchema, coerced)) {
       const errors = [...Value.Errors(ResearchPlanSchema, coerced)];
-      const errorMsg = errors.map((e: any) => `${e.path}: ${e.message}`).join(', ');
+      // TLocalizedValidationError carries the failing property in `instancePath` (not
+      // `path`); the old `(e: any).path` read was always undefined, dropping the path.
+      const errorMsg = errors.map(e => `${e.instancePath || ''} ${e.message}`).join(', ');
       // If validation fails, we throw to satisfy tests and ensure system integrity
       throw new Error(`Plan validation failed: ${errorMsg}`);
     }
@@ -257,8 +276,13 @@ export function buildFallbackCoordinatorPlan(serviceName: string, _rawText: stri
 /**
  * Cap researcher queries to stay within budget
  */
-export function capResearcherQueries(plan: ResearchPlan, complexity: 1 | 2 | 3, serviceName: string): ResearchPlan {
-  const budget = getQueryBudget(complexity);
+export function capResearcherQueries(plan: ResearchPlan, complexity: 1 | 2 | 3, serviceName: string, singleResearcher = false): ResearchPlan {
+  // In single-researcher mode the lone researcher carries the whole team's query load, so
+  // its per-researcher cap is the full team budget (maxTeamSize × per-researcher), not the
+  // per-researcher figure a parallel team would each get. Default (false) keeps the
+  // per-researcher cap.
+  const perResearcher = getQueryBudget(complexity);
+  const budget = singleResearcher ? getTeamSize(complexity) * perResearcher : perResearcher;
 
   // Hard caps per round - based on actual maximum possible queries
   // Level 1: 2 researchers x 10 queries = 20 maximum
@@ -271,8 +295,10 @@ export function capResearcherQueries(plan: ResearchPlan, complexity: 1 | 2 | 3, 
   if (!plan.researchers) return plan;
 
   // 1. Normalize IDs to strings and cap individual researchers
-  // CRITICAL: Only keep researchers with non-empty queries to guarantee search results
-  const maxTeam = getTeamSize(complexity);
+  // CRITICAL: Only keep researchers with non-empty queries to guarantee search results.
+  // In single-researcher mode the team is ONE researcher (one growing, fully-cached
+  // context), so the count cap is 1, not the complexity table's team size.
+  const maxTeam = singleResearcher ? 1 : getTeamSize(complexity);
   plan.researchers = plan.researchers
     .filter(r => r && typeof r === 'object' && Array.isArray(r.queries) && r.queries.length > 0)
     .slice(0, maxTeam)

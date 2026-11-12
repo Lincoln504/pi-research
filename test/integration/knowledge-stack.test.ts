@@ -249,7 +249,7 @@ describe('Knowledge stack integration', () => {
       await queue.drain();
       const found = await store.findByUrl('https://meta.example.com');
       expect(found.length).toBeGreaterThan(1);
-      const total = found[0]!.metadata['totalChunks'];
+      const total = found[0]!.metadata['totalChunks'] as number;
       expect(typeof total).toBe('number');
       expect(total).toBeGreaterThan(1);
       const indices = found.map(d => d.metadata['chunkIndex'] as number).sort((a, b) => a - b);

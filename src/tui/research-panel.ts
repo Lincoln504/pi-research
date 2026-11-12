@@ -443,7 +443,7 @@ export function createMasterResearchPanel(
             const display = truncateToWidth(`${prefix}${msg.text}`, width);
             // Use 'warning' style for queued (amber/yellow), 'muted' for active
             const color = msg.status === 'queued' ? 'warning' : 'muted';
-            allLines.push(theme.fg(color as any, display));
+            allLines.push(theme.fg(color, display));
           }
         } else if (isSteeringAcceptable) {
           // No messages yet but steering is acceptable — show the "available" hint

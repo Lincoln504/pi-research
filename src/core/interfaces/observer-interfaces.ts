@@ -10,7 +10,7 @@
 import type { ResearchPlan } from './research-plan-types.ts';
 export interface HeadlessObserverOptions {
   /** Callback for progress updates */
-  onProgress?: (event: string, data?: any) => void;
+  onProgress?: (event: string, data?: unknown) => void;
   /** Whether to log events to the console/logger */
   enableLogging?: boolean;
 }

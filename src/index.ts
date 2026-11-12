@@ -3,7 +3,7 @@
 // Level 3 = Error, 4 = Fatal.
 process.env['ORT_LOGGING_LEVEL'] = '3';
 
-import type { ExtensionAPI, ToolDefinition, AgentToolResult, ExtensionContext, SessionShutdownEvent, SessionBeforeCompactEvent, SessionCompactEvent } from '@earendil-works/pi-coding-agent';
+import type { ExtensionAPI, ToolDefinition, AgentToolResult, ExtensionContext, SessionShutdownEvent, SessionBeforeCompactEvent, SessionCompactEvent, InputEvent, SessionStartEvent, BeforeAgentStartEvent, AfterProviderResponseEvent } from '@earendil-works/pi-coding-agent';
 import type { ExtendedExtensionContext } from './types/extension-context.ts';
 import { VERSION as PI_VERSION } from '@earendil-works/pi-coding-agent';
 import { Key } from '@earendil-works/pi-tui';
@@ -128,7 +128,7 @@ export default async function (pi: ExtensionAPI) {
 
   // 1. REGISTER CRITICAL EVENT LISTENERS IMMEDIATELY
   // This ensures we capture steering even if initialization takes time.
-  pi.on('input', async (event: any, ctx: ExtensionContext) => {
+  pi.on('input', async (event: InputEvent, ctx: ExtensionContext) => {
     // A new prompt (not steering typed while the agent runs): re-align the
     // knowledge-search tool's exposure with live config before pi builds this
     // turn's prompt, so a /research-config Knowledge Mode change applies without
@@ -283,7 +283,7 @@ export default async function (pi: ExtensionAPI) {
 
   // Validate config at startup (using pi.cwd)
   try {
-    const config = getConfig((pi as any).cwd, 'pi');
+    const config = getConfig('pi');
     validateConfig(config);
     logger.debug('[pi-research] Config validated');
   } catch (err) {
@@ -366,7 +366,7 @@ export default async function (pi: ExtensionAPI) {
   let knowledgeSearchExposure: 'direct' | 'hidden' | undefined;
   const syncKnowledgeSearchExposure = (ctx?: ExtensionContext): void => {
     try {
-      const mode = getConfig(ctx?.cwd ?? (pi as any).cwd, 'pi').KNOWLEDGE_STORE_MODE;
+      const mode = getConfig(ctx?.cwd, 'pi').KNOWLEDGE_STORE_MODE;
       const want: 'direct' | 'hidden' = mode === 'none' ? 'hidden' : 'direct';
       if (want === knowledgeSearchExposure) return;
       pi.registerTool({ ...researchKnowledgeSearchTool, exposure: want });
@@ -377,7 +377,7 @@ export default async function (pi: ExtensionAPI) {
     }
   };
   syncKnowledgeSearchExposure();
-  pi.on('session_start', async (_event: any, ctx: ExtensionContext) => {
+  pi.on('session_start', async (_event: SessionStartEvent, ctx: ExtensionContext) => {
     syncKnowledgeSearchExposure(ctx);
   });
 
@@ -482,7 +482,7 @@ export default async function (pi: ExtensionAPI) {
             display: true,
             details: {
               totalTokens: (result.details as ResearchResultDetails)?.totalTokens ?? 0,
-              researchId: (result.details as any)?.researchId
+              researchId: (result.details as ResearchResultDetails | undefined)?.['researchId']
             },
           });
 
@@ -547,7 +547,7 @@ export default async function (pi: ExtensionAPI) {
       // Key the gate off the SAME cwd the tool below resolves its config from (ctx.cwd, not
       // the activation pi.cwd) so the "disabled?" check and the tool never disagree on the
       // mode when the session cwd differs from the activation directory.
-      if (getConfig(ctx.cwd ?? (pi as any).cwd, 'pi').KNOWLEDGE_STORE_MODE === 'none') {
+      if (getConfig(ctx.cwd, 'pi').KNOWLEDGE_STORE_MODE === 'none') {
         const msg = 'The knowledge store is disabled (Knowledge Mode = none). Enable it via /research-config.';
         if (ctx.hasUI) ctx.ui.notify(msg, 'warning');
         else pi.sendMessage({ customType: 'knowledge-store', content: msg, display: true });
@@ -569,7 +569,7 @@ export default async function (pi: ExtensionAPI) {
             customType: 'knowledge-store',
             content: output,
             display: true,
-            details: { researchId: (result.details as any)?.researchId },
+            details: { researchId: (result.details as ResearchResultDetails | undefined)?.['researchId'] },
           });
           if (ctx.hasUI) ctx.ui.notify('Knowledge search finished.', 'info');
         } catch (deliverErr) {
@@ -600,11 +600,7 @@ export default async function (pi: ExtensionAPI) {
   });
 
   // JIT Prompt Injection (Simplified & Non-Intrusive)
-  pi.on('before_agent_start', async (event: any, ctx: ExtensionContext) => {
-    if (event.streamingBehavior === 'steer') {
-      return { systemPrompt: event.systemPrompt };
-    }
-
+  pi.on('before_agent_start', async (event: BeforeAgentStartEvent, ctx: ExtensionContext) => {
     if (ctx.mode === 'tui' && ctx.hasUI) {
       initGlobalTuiController(ctx.ui, (ctx as ExtendedExtensionContext).sessionId);
     }
@@ -647,7 +643,7 @@ export default async function (pi: ExtensionAPI) {
     // from (ctx.cwd, not the activation pi.cwd) — KNOWLEDGE_STORE_MODE is per-directory, so
     // when the session cwd differs from the activation dir the prompt block and the tool
     // must not disagree on whether the store is enabled.
-    const knowledgeModeEnabled = getConfig(ctx.cwd ?? (pi as any).cwd, 'pi').KNOWLEDGE_STORE_MODE !== 'none';
+    const knowledgeModeEnabled = getConfig(ctx.cwd, 'pi').KNOWLEDGE_STORE_MODE !== 'none';
     const isKnowledgeSearchAvailable = knowledgeModeEnabled &&
       (!event.systemPromptOptions || event.systemPromptOptions.selectedTools?.includes(researchKnowledgeSearchTool.name));
 
@@ -682,7 +678,7 @@ export default async function (pi: ExtensionAPI) {
   });
 
   // Monitor provider responses for diagnostics
-  pi.on('after_provider_response', async (event: any, ctx: any) => {
+  pi.on('after_provider_response', async (event: AfterProviderResponseEvent, ctx: ExtensionContext) => {
     const { status, headers } = event;
 
     if (status >= 500) {
@@ -706,7 +702,7 @@ export default async function (pi: ExtensionAPI) {
       const health = await healthRegistry.runAll();
       const statusIcon = health.status === 'healthy' ? '[OK]' :
                         health.status === 'degraded' ? '[WARN]' : '[ERROR]';
-      const failedComponents = health.components.filter((c: any) => !c.healthy).map((c: any) => c.component).join(', ');
+      const failedComponents = health.components.filter((c) => !c.healthy).map((c) => c.component).join(', ');
 
       if (health.status === 'healthy') {
         logger.log(`[pi-research] ${statusIcon} System health check passed. All components operational.`);

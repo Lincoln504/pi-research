@@ -53,7 +53,7 @@ export function registerCoreServices(container: ServiceContainer = getServiceCon
  * @param ctx - Optional extension context to pass to services
  * @param container - Service container instance
  */
-export async function initializeCoreServices(ctx?: any, container: ServiceContainer = getServiceContainer()): Promise<{ success: boolean; initialized: string[]; failed: string[] }> {
+export async function initializeCoreServices(ctx?: unknown, container: ServiceContainer = getServiceContainer()): Promise<{ success: boolean; initialized: string[]; failed: string[] }> {
   logger.log('[ServiceInitialization] Initializing core services...');
 
   const initialized: string[] = [];

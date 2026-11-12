@@ -27,7 +27,7 @@ import {
  * Standalone BrowserCapability check, exported so tests can call it directly
  * without going through the full registry.
  */
-export async function checkBrowserCapability(): Promise<{ healthy: boolean; error?: string; diagnostic?: Record<string, any> }> {
+export async function checkBrowserCapability(): Promise<{ healthy: boolean; error?: string; diagnostic?: Record<string, unknown> }> {
   const mockMode = process.env['PI_RESEARCH_MOCK_SEARCH'] === 'true' &&
                    process.env['PI_RESEARCH_MOCK_SCRAPE'] === 'true';
   if (isBrowserAvailable() || mockMode) {
@@ -401,7 +401,7 @@ export function isBusyPoolHealthFailure(
 /**
  * Perform a full system health check
  */
-export async function runHealthCheck(options?: { force?: boolean; ctx?: any }) {
+export async function runHealthCheck(options?: { force?: boolean; ctx?: unknown }) {
   const container = tryGetServiceContainerFromCtx(options?.ctx);
   
   let registry: IHealthRegistryService;
@@ -417,8 +417,9 @@ export async function runHealthCheck(options?: { force?: boolean; ctx?: any }) {
     success: result.status !== 'unhealthy',
     status: result.status,
     components: result.components,
-    error: result.status === 'unhealthy' 
-      ? result.components.find(c => !c.healthy && registry.isCritical(c.component))?.error
+    error: result.status === 'unhealthy'
+      ? (result.components as { healthy?: boolean; component?: string; error?: string }[])
+        .find(c => !c.healthy && registry.isCritical(c.component ?? ''))?.error
       : undefined
   };
 }

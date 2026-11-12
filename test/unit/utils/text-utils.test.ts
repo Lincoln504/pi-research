@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { extractText, ensureAssistantResponse, parseCitations, stripThinkingTags, truncateWithMarker, formatDuration } from '../../../src/utils/text-utils';
+import { extractText, ensureAssistantResponse, parseCitations, stripThinkingTags, truncateWithMarker, formatDuration, extractToolResults } from '../../../src/utils/text-utils';
 import { stripTrailingLlmPunctuation } from '../../../src/utils/url-utils';
 
 describe('text-utils', () => {
@@ -458,6 +458,61 @@ describe('text-utils', () => {
 
     it('formats sub-second durations in ms', () => {
       expect(formatDuration(500)).toBe('500ms');
+    });
+  });
+
+  describe('extractToolResults', () => {
+    it('extracts text content from non-error tool results, labelled by tool, in order', () => {
+      const session = {
+        messages: [
+          { role: 'toolResult', toolName: 'scrape', isError: false, content: [{ type: 'text', text: 'first scrape' }] },
+          { role: 'assistant' },
+          { role: 'toolResult', toolName: 'youtube_transcript', isError: false, content: [{ type: 'text', text: 'transcript' }] },
+        ],
+      } as any;
+      const result = extractToolResults(session);
+      expect(result).toContain('### scrape\nfirst scrape');
+      expect(result).toContain('### youtube_transcript\ntranscript');
+      // Order is preserved: the first scrape comes before the transcript.
+      expect(result.indexOf('first scrape')).toBeLessThan(result.indexOf('transcript'));
+    });
+
+    it('skips error tool results', () => {
+      const session = {
+        messages: [
+          { role: 'toolResult', toolName: 'scrape', isError: true, content: [{ type: 'text', text: 'error content' }] },
+          { role: 'toolResult', toolName: 'scrape', isError: false, content: [{ type: 'text', text: 'ok content' }] },
+        ],
+      } as any;
+      const result = extractToolResults(session);
+      expect(result).not.toContain('error content');
+      expect(result).toContain('ok content');
+    });
+
+    it('strips the Session URL Pool footer from scrape results', () => {
+      const session = {
+        messages: [
+          {
+            role: 'toolResult',
+            toolName: 'scrape',
+            isError: false,
+            content: [{
+              type: 'text',
+              text: 'real content here\n---\n## Session URL Pool\nInfo only — URLs scraped by other researchers.\n- https://a.com\n- https://b.com\n',
+            }],
+          },
+        ],
+      } as any;
+      const result = extractToolResults(session);
+      expect(result).toContain('real content here');
+      expect(result).not.toContain('Session URL Pool');
+      expect(result).not.toContain('https://a.com');
+      expect(result).not.toContain('https://b.com');
+    });
+
+    it('returns empty string when there are no tool results', () => {
+      const session = { messages: [] } as any;
+      expect(extractToolResults(session)).toBe('');
     });
   });
 });

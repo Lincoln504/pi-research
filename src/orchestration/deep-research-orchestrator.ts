@@ -5,7 +5,7 @@
  */
 
 import type { ExtensionContext, AgentToolResult } from '@earendil-works/pi-coding-agent';
-import { type Model } from '@earendil-works/pi-ai';
+import { type Api, type Model } from '@earendil-works/pi-ai';
 import { logger } from '../logger.ts';
 import { describeProxyIfBroken } from '../infrastructure/browser/proxy-health.ts';
 import { metrics } from '../utils/metrics.ts';
@@ -34,13 +34,13 @@ import type { PlanningService } from '../core/planning-service.ts';
 
 export interface DeepResearchOrchestratorOptions {
   ctx: ExtensionContext;
-  model: Model<any>;
+  model: Model<Api>;
   query: string;
   complexity: 1 | 2 | 3;
   sessionId: string;
   researchId: string;
   observer?: ResearchObserver | HeadlessObserverOptions;
-  onUpdate?: (update: AgentToolResult<any>) => void;
+  onUpdate?: (update: AgentToolResult<unknown>) => void;
   config?: Config;
   orchestrationService?: IResearchOrchestration;
   excludeTools?: string[];
@@ -117,9 +117,9 @@ export class DeepResearchOrchestrator {
     // PI_RESEARCH_COORDINATOR_MODEL overrides that first call: `research` (or an
     // explicit provider/id) when the chat model is a poor or single-seat planner.
     // See src/core/llm/coordinator-model.ts for the measured case.
-    const initialCoordinatorModel = resolveCoordinatorModel<Model<any>>({
+    const initialCoordinatorModel = resolveCoordinatorModel<Model<Api>>({
       setting: this.config.COORDINATOR_MODEL,
-      hostModel: ctx.model as Model<any> | undefined,
+      hostModel: ctx.model,
       researchModel: model,
       // STRICT lookup (never resolveResearchModel): that resolver always returns a
       // model — it falls back through RESEARCH_MODEL to "first available" — so a typo
@@ -127,8 +127,8 @@ export class DeepResearchOrchestrator {
       findByReference: (reference) => {
         try {
           const registry = ctx.modelRegistry;
-          const all = (registry?.getAll?.() ?? []) as Model<any>[];
-          const available = (registry?.getAvailable?.() ?? []) as Model<any>[];
+          const all = (registry?.getAll?.() ?? []) as Model<Api>[];
+          const available = (registry?.getAvailable?.() ?? []) as Model<Api>[];
           return findModelByReference(reference, all, available);
         } catch {
           return undefined;

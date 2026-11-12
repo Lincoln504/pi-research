@@ -33,7 +33,7 @@ import type { IPlanningService } from './core/interfaces/planning-interfaces.ts'
 import type { ResearchObserver, HeadlessObserverOptions } from './core/interfaces/observer-interfaces.ts';
 import type { ResearchPlan } from './core/interfaces/research-plan-types.ts';
 import { HeadlessObserver, isHeadlessObserverBag } from './orchestration/headless-observer.ts';
-import type { Model } from '@earendil-works/pi-ai';
+import type { Api, Model } from '@earendil-works/pi-ai';
 import { type ExtensionContext, ModelRegistry } from '@earendil-works/pi-coding-agent';
 import { logger, createLogger, setLogger } from './logger.ts';
 import { redactSecrets } from './utils/log-utils.ts';
@@ -58,7 +58,7 @@ import type { ResearchDepth } from './types/index.ts';
 let isInitialized = false;
 let _initPromise: Promise<void> | null = null;
 let globalRegistry: ModelRegistry | null = null;
-let globalModel: Model<any> | null = null;
+let globalModel: Model<Api> | null = null;
 let globalCwd: string = process.cwd();
 let globalApiKey: string | undefined = undefined;
 let globalContainer: ServiceContainer | null = null;
@@ -189,7 +189,7 @@ export interface ResearchSDKOptions {
    * in pi's configuration. The SDK never follows the model selected
    * interactively inside the pi extension.
    */
-  model?: string | Model<any>;
+  model?: string | Model<Api>;
   
   /** 
    * Optional explicit API key for the model. 
@@ -289,7 +289,7 @@ async function _doInit(options: ResearchSDKOptions = {}): Promise<void> {
     if (options.model) {
       const explicit = typeof options.model === 'string'
         ? options.model
-        : `${(options.model as Model<any>).provider}/${(options.model as Model<any>).id}`;
+        : `${options.model.provider}/${options.model.id}`;
       globalConfig = { ...globalConfig, RESEARCH_MODEL: explicit };
     }
 
@@ -303,8 +303,8 @@ async function _doInit(options: ResearchSDKOptions = {}): Promise<void> {
         if (slashIdx > 0) {
           parsedProvider = effectiveModel.slice(0, slashIdx);
         }
-      } else if ((effectiveModel as any).provider) {
-        parsedProvider = (effectiveModel as any).provider;
+      } else if (effectiveModel.provider) {
+        parsedProvider = effectiveModel.provider;
       }
     }
 
@@ -324,8 +324,8 @@ async function _doInit(options: ResearchSDKOptions = {}): Promise<void> {
     // planning would silently run on the fallback. The initial coordinator
     // (round 1) always uses ctx.model (the parent chat's model) for prompt-
     // cache continuity, regardless of this seeding.
-    if (effectiveModel && typeof effectiveModel === 'object' && (effectiveModel as any).id) {
-      globalModel = effectiveModel as Model<any>;
+    if (effectiveModel && typeof effectiveModel === 'object' && effectiveModel.id) {
+      globalModel = effectiveModel;
     } else {
       globalModel = resolveModel(
         globalRegistry,
@@ -826,7 +826,7 @@ export async function runQuickResearch(
   options: Omit<ResearchOptions, 'ctx' | 'query' | 'model' | 'sessionId' | 'researchId' | 'depth'> = {},
   signal?: AbortSignal
 ): Promise<string> {
-  return runDeepResearch(query, { ...options, depth: 0 } as any, signal);
+  return runDeepResearch(query, { ...options, depth: 0 }, signal);
 }
 
 /**
@@ -1125,6 +1125,6 @@ function createMockContext(sessionId: string): ExtensionContext {
       getSessionId: () => sessionId,
       getBranch: () => [],
     },
-  } as any;
+  } as unknown as ExtensionContext;
 }
 

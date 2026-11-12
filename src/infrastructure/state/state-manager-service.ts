@@ -35,7 +35,7 @@ export class StateManagerService implements IStateManager {
   // The underlying state manager instance
   private _stateManager: StateManager | null = null;
 
-  async initialize(ctx?: any): Promise<void> {
+  async initialize(ctx?: unknown): Promise<void> {
     if (this.lifecycle === ServiceLifecycle.INITIALIZED) {
       return;
     }
@@ -223,7 +223,7 @@ export class StateManagerService implements IStateManager {
   /**
    * Information about the current GPU owner
    */
-  async getGpuOwner(): Promise<SingletonState['gpuOwner'] | null> {
+  async getGpuOwner(): Promise<NonNullable<SingletonState['gpuOwner']> | null> {
     return this.getStateManager().getGpuOwner();
   }
 

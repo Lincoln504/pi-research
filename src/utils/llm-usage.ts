@@ -11,7 +11,7 @@
  * counted nothing at all) silently under-reported cost. Route every call site here.
  */
 
-import type { Model } from '@earendil-works/pi-ai';
+import type { Api, Model } from '@earendil-works/pi-ai';
 import { extractUsage, type TokenUsage } from '../types/llm.ts';
 import { logger } from '../logger.ts';
 import { metrics } from './metrics.ts';
@@ -31,7 +31,7 @@ const unpricedModelsWarned = new Set<string>();
  * suppressed a zero cost. The message deliberately does not assert a fault — it
  * states the condition and names the usual cause.
  */
-function warnIfUnpriced(model: Model<any>, tokens: number, cost: number): void {
+function warnIfUnpriced(model: Model<Api>, tokens: number, cost: number): void {
   if (tokens <= 0 || cost > 0) return;
   const m = model as unknown as { provider?: string; id?: string; cost?: Record<string, number> };
   const key = `${m.provider ?? 'unknown'}/${m.id ?? 'unknown'}`;
@@ -112,7 +112,7 @@ export interface RecordUsageOptions {
  * Returns the extracted { tokens, cost } for callers that also need the value.
  */
 export function recordLlmUsage(
-  model: Model<any>,
+  model: Model<Api>,
   rawUsage: unknown,
   opts: RecordUsageOptions
 ): { tokens: number; cost: number } {
