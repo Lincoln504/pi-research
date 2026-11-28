@@ -771,10 +771,18 @@ export class ServiceContainer {
 
       return instance;
     } catch (error) {
-      // Clean up instance on failure
+      // Clean up instance on failure. It was published before initialize() so
+      // dependent services could resolve it, which means a service that acquired
+      // sockets or native handles before throwing is otherwise unreachable and
+      // never torn down. A dispose() failure must not mask the original error.
       if (instance) {
         instance.lifecycle = ServiceLifecycle.UNINITIALIZED;
         registration.instance = null;
+        try {
+          await instance.dispose?.();
+        } catch (disposeError) {
+          logger.debug(`[ServiceContainer] Service '${instance.name}' dispose after a failed initialize threw:`, disposeError);
+        }
       }
       registration.initializationPromise = null;
       throw error;

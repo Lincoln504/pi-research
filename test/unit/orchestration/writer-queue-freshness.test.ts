@@ -1,9 +1,9 @@
 /**
- * ResearchOrchestrationService.storeLinkDescriptions — writer-queue freshness
- * across a Knowledge Store rebuild (a Knowledge Mode/cwd change between
- * research rounds).
+ * ResearchOrchestrationService.storeSynthesisDescriptions — writer-queue
+ * freshness across a Knowledge Store rebuild (a Knowledge Mode/cwd change
+ * between research runs).
  *
- * storeLinkDescriptions() used to resolve the writer queue via
+ * storeSynthesisDescriptions() used to resolve the writer queue via
  * getService(WRITER_QUEUE, ctx, container). The ServiceContainer permanently
  * caches the first raw IWriterQueue object that factory ever returns —
  * WriterQueue.initialize() is a no-arg lifecycle no-op that never rebuilds
@@ -26,7 +26,7 @@ import { ResearchOrchestrationService } from '../../../src/orchestration/researc
 import { ServiceContainer } from '../../../src/core/service-registry.ts';
 import { ServiceNames } from '../../../src/core/service-interfaces.ts';
 
-describe('storeLinkDescriptions — writer-queue freshness across a store rebuild', () => {
+describe('storeSynthesisDescriptions — writer-queue freshness across a store rebuild', () => {
   it('enqueues onto the CURRENT writer queue, not one cached from before a Knowledge Store rebuild', async () => {
     const container = new ServiceContainer({ enableLogging: false });
 
@@ -61,31 +61,24 @@ describe('storeLinkDescriptions — writer-queue freshness across a store rebuil
       return store.getWriterQueue();
     });
 
-    let round = 1;
-    const reports1 = new Map([['1.res1', 'CITED LINKS\n[1] https://foo.example.com [Source: Test] — First round']]);
-    const reports2 = new Map([['2.res1', 'CITED LINKS\n[1] https://bar.example.com [Source: Test] — Second round']]);
-    const synthesisService = {
-      getAllReports: vi.fn(() => (round === 1 ? reports1 : reports2)),
-    };
-    container.register(ServiceNames.RESEARCH_SYNTHESIS_SERVICE, () => synthesisService as any);
-
     const service = new ResearchOrchestrationService();
     const ctx = { container };
     const config = { KNOWLEDGE_STORE_MODE: 'project' } as any;
+    const firstSynthesis = 'CITED LINKS\n[1] https://foo.example.com [Source: Test] — First round';
+    const secondSynthesis = 'CITED LINKS\n[1] https://bar.example.com [Source: Test] — Second round';
 
-    // Round 1: resolves and uses the first writer.
-    await service.storeLinkDescriptions('s1', 1, 'r1', config, ctx);
+    // First run: resolves and uses the first writer.
+    await service.storeSynthesisDescriptions('r1', [firstSynthesis], 1, config, ctx);
     expect(writers[0].enqueue).toHaveBeenCalledTimes(1);
 
     // Simulate a Knowledge Mode/cwd change rebuilding the store's writer
     // queue in place.
     currentWriter = makeWriter();
-    round = 2;
 
-    await service.storeLinkDescriptions('s1', 2, 'r1', config, ctx);
+    await service.storeSynthesisDescriptions('r1', [secondSynthesis], 2, config, ctx);
 
-    // The second round must land on the fresh writer, not the stale first one.
+    // The second run must land on the fresh writer, not the stale first one.
     expect(writers[1].enqueue).toHaveBeenCalledTimes(1);
-    expect(writers[0].enqueue).toHaveBeenCalledTimes(1); // unchanged since round 1
+    expect(writers[0].enqueue).toHaveBeenCalledTimes(1); // unchanged since run 1
   });
 });

@@ -78,6 +78,7 @@ import { search } from '../../../src/web-research/search.ts';
 import { healthRegistry } from '../../../src/healthcheck/index.ts';
 import { getService } from '../../../src/core/service-registry.ts';
 import { parseCitations } from '../../../src/utils/text-utils.ts';
+import { getCachedScrapedContent } from '../../../src/utils/shared-links.ts';
 import { ServiceNames } from '../../../src/core/service-interfaces.ts';
 import { runResearcher } from '../../../src/orchestration/researcher-executor.ts';
 import { recordResearcherFailure, shouldStopResearch, createResearchStopError } from '../../../src/orchestration/session-state.ts';
@@ -238,46 +239,33 @@ describe('ResearchOrchestrationService', () => {
     });
   });
 
-  // =========================================================================
-  // storeLinkDescriptions
-  // =========================================================================
-
-  describe('storeLinkDescriptions', () => {
-    const mockSynthesisService = {
-      getAllReports: vi.fn(),
-    };
-
+  describe('storeSynthesisDescriptions', () => {
     const mockWriter = {
       enqueue: vi.fn(),
       drain: vi.fn().mockResolvedValue(undefined),
     };
 
     const mockKnowledgeStoreService = {
-        isReady: vi.fn().mockReturnValue(true),
-        getStore: vi.fn().mockResolvedValue({
-            rebuildFtsIndex: vi.fn().mockResolvedValue(undefined),
-        }),
-        getWriterQueue: vi.fn().mockResolvedValue(mockWriter),
+      isReady: vi.fn().mockReturnValue(true),
+      getStore: vi.fn().mockResolvedValue({
+        rebuildFtsIndex: vi.fn().mockResolvedValue(undefined),
+      }),
+      getWriterQueue: vi.fn().mockResolvedValue(mockWriter),
     };
 
     beforeEach(() => {
       vi.mocked(getService).mockImplementation(async (name) => {
-        if (name === ServiceNames.RESEARCH_SYNTHESIS_SERVICE) return mockSynthesisService as any;
         if (name === ServiceNames.KNOWLEDGE_STORE) return mockKnowledgeStoreService as any;
         return null;
       });
-    });
-
-    it('returns early if knowledge store is not ready', async () => {
-      const mockNotReadyKS = { ...mockKnowledgeStoreService, isReady: vi.fn().mockReturnValue(false) };
-      vi.mocked(getService).mockImplementation(async (name) => {
-        if (name === ServiceNames.RESEARCH_SYNTHESIS_SERVICE) return mockSynthesisService as any;
-        if (name === ServiceNames.KNOWLEDGE_STORE) return mockNotReadyKS as any;
-        return null;
-      });
-
-      await service.storeLinkDescriptions('s1', 1, 'r1', {} as any);
-      expect(mockSynthesisService.getAllReports).not.toHaveBeenCalled();
+      // The outer beforeEach's resetAllMocks() clears implementations set at
+      // module scope, so the store mock has to be re-armed here.
+      mockKnowledgeStoreService.isReady.mockReturnValue(true);
+      mockKnowledgeStoreService.getWriterQueue.mockResolvedValue(mockWriter);
+      vi.mocked(parseCitations).mockReset();
+      vi.mocked(getCachedScrapedContent).mockReturnValue(undefined);
+      mockWriter.enqueue.mockReset();
+      mockWriter.drain.mockReset().mockResolvedValue(undefined);
     });
 
     it('returns early WITHOUT resolving the knowledge store when mode is none', async () => {
@@ -288,53 +276,65 @@ describe('ResearchOrchestrationService', () => {
       const ksSpy = vi.fn();
       vi.mocked(getService).mockImplementation(async (name) => {
         if (name === ServiceNames.KNOWLEDGE_STORE) { ksSpy(); return mockKnowledgeStoreService as any; }
-        if (name === ServiceNames.RESEARCH_SYNTHESIS_SERVICE) return mockSynthesisService as any;
         return null;
       });
 
-      await service.storeLinkDescriptions('s1', 1, 'r1', { KNOWLEDGE_STORE_MODE: 'none' } as any);
+      await service.storeSynthesisDescriptions('r1', ['CITED LINKS'], 1, { KNOWLEDGE_STORE_MODE: 'none' } as any);
 
       expect(ksSpy).not.toHaveBeenCalled();
-      expect(mockSynthesisService.getAllReports).not.toHaveBeenCalled();
     });
 
-    it('enqueues citations from reports matching the round prefix', async () => {
-      const localMockWriter = {
-        enqueue: vi.fn(),
-        drain: vi.fn().mockResolvedValue(undefined),
-      };
-      const localMockKS = {
-        isReady: () => true,
-        getStore: vi.fn().mockResolvedValue({
-          rebuildFtsIndex: vi.fn().mockResolvedValue(undefined),
-        }),
-        getWriterQueue: vi.fn().mockResolvedValue(localMockWriter),
-      };
-
-      vi.mocked(getService).mockImplementation(async (name: any) => {
-        if (name === ServiceNames.KNOWLEDGE_STORE) return localMockKS as any;
-        if (name === ServiceNames.RESEARCH_SYNTHESIS_SERVICE) return mockSynthesisService as any;
+    it('returns early when the store is not ready', async () => {
+      const mockNotReadyKS = { ...mockKnowledgeStoreService, isReady: vi.fn().mockReturnValue(false) };
+      vi.mocked(getService).mockImplementation(async (name) => {
+        if (name === ServiceNames.KNOWLEDGE_STORE) return mockNotReadyKS as any;
         return null;
       });
 
-      const config = { KNOWLEDGE_STORE_MODE: 'project' };
-      const reportContent = 'CITED LINKS\n[1] https://foo.com\nSource: X\nDescription: D';
-      const reports = new Map([
-        ['1.res1', reportContent],
-        ['2.res2', 'other round'],
+      await service.storeSynthesisDescriptions('r1', ['CITED LINKS'], 1, { KNOWLEDGE_STORE_MODE: 'project' } as any);
+      expect(mockWriter.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('prefers the described report over the URL-only rewrite of the same source', async () => {
+      vi.mocked(parseCitations).mockImplementation((report: string) => [
+        { url: 'https://foo.com', description: report === 'described' ? 'Model description' : '', source: 'Scrape' },
       ]);
-      
-      mockSynthesisService.getAllReports.mockReturnValue(reports);
-      vi.mocked(parseCitations).mockReturnValue([{ url: 'https://foo.com', description: 'D', source: 'X' }]);
 
-      await service.storeLinkDescriptions('s1', 1, 'r1', config as any);
+      await service.storeSynthesisDescriptions(
+        'r1', ['described', 'rewritten'], 2, { KNOWLEDGE_STORE_MODE: 'project' } as any,
+      );
 
-      expect(localMockWriter.enqueue).toHaveBeenCalled();
+      expect(mockWriter.enqueue).toHaveBeenCalledTimes(1);
+      expect(mockWriter.enqueue.mock.calls[0]![0]).toMatchObject({
+        url: 'https://foo.com',
+        markdown: 'Model description',
+        metadata: { round: 2, researcherId: 'synthesis' },
+      });
+      expect(mockWriter.drain).toHaveBeenCalled();
+    });
+
+    it('derives the description from cached scraped content when the citation has none', async () => {
+      vi.mocked(parseCitations).mockReturnValue([{ url: 'https://foo.com', description: '', source: '' }]);
+      vi.mocked(getCachedScrapedContent).mockReturnValue('Some   scraped\n\ncontent');
+
+      await service.storeSynthesisDescriptions('r1', ['rewritten'], 1, { KNOWLEDGE_STORE_MODE: 'project' } as any);
+
+      expect(mockWriter.enqueue).toHaveBeenCalledTimes(1);
+      expect(mockWriter.enqueue.mock.calls[0]![0].markdown).toBe('Some scraped content');
+    });
+
+    it('skips a URL with neither a description nor cached content instead of storing a placeholder', async () => {
+      vi.mocked(parseCitations).mockReturnValue([{ url: 'https://foo.com', description: '', source: '' }]);
+
+      await service.storeSynthesisDescriptions('r1', ['rewritten'], 1, { KNOWLEDGE_STORE_MODE: 'project' } as any);
+
+      expect(mockWriter.enqueue).not.toHaveBeenCalled();
+      expect(mockWriter.drain).not.toHaveBeenCalled();
     });
   });
 
   // =========================================================================
-  // cleanupResearchServices — FTS rebuild + optimize gating
+  // cleanupResearchServices knowledge maintenance
   // =========================================================================
 
   describe('cleanupResearchServices knowledge maintenance', () => {

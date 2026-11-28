@@ -33,9 +33,11 @@ export function isAbortSentinel(message: string): boolean {
  * Await an abort (which must never reject — callers attach their own .catch)
  * for at most `timeoutMs`, then proceed with teardown. When the bound fires,
  * `onTimeout` runs (callers log there); the abandoned abort keeps draining in
- * the background and dies with the run's teardown. The timer never keeps the
- * process alive, and is cleared when the abort settles first so it cannot fire
- * a stale onTimeout later.
+ * the background and dies with the run's teardown. The timer is
+ * deliberately NOT unref'd: an unref'd bound would let a quiesced event loop
+ * exit instead of running `onTimeout` and proceeding, which is the opposite of
+ * what this function promises. It is cleared when the abort settles first so it
+ * cannot fire a stale onTimeout later.
  */
 export async function boundSessionAbort(
   abort: Promise<void>,
@@ -51,7 +53,6 @@ export async function boundSessionAbort(
           onTimeout();
           resolve();
         }, timeoutMs);
-        timer.unref?.();
       }),
     ]);
   } finally {

@@ -134,6 +134,10 @@ jobs:
       - name: Verify changelog has a dated section for this version
         run: node scripts/verify-changelog.cjs
 
+      # npm 12, as every ci.yml leg uses: the release gate must resolve the
+      # lockfile with the same npm the lockfile was regenerated with (see
+      # docs/AUDIT-GATE.md), or this one credentialed job can disagree with CI.
+      - run: node scripts/use-npm12.cjs
       # Skip the camoufox/native downloads during install — the release jobs
       # never launch a browser, so a live fetch only adds latency and flake.
       - env:

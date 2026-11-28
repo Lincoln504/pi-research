@@ -13,7 +13,7 @@
  */
 
 import { describe, it, expect, afterEach } from 'vitest';
-import { validateUrlForSSRFSync } from '../../../src/web-research/scraper-utils.ts';
+import { isSsrfBlockError, validateUrlForSSRFSync } from '../../../src/web-research/scraper-utils.ts';
 
 const FLAG = 'PI_RESEARCH_ALLOW_LOOPBACK_SCRAPE';
 
@@ -24,6 +24,24 @@ describe('validateUrlForSSRFSync — literal/pattern screen for the browser requ
 
   it('blocks the cloud-metadata endpoint 169.254.169.254 (the key SSRF target)', () => {
     expect(() => validateUrlForSSRFSync('http://169.254.169.254/latest/meta-data/')).toThrow();
+  });
+
+  it('blocks the trailing-dot fully-qualified form of localhost', () => {
+    // "localhost." is a valid FQDN that resolves to 127.0.0.1; the proxy's own
+    // guard strips the dot, so the in-process screen must agree.
+    expect(() => validateUrlForSSRFSync('http://LOCALHOST./')).toThrow(/localhost/i);
+    expect(() => validateUrlForSSRFSync('http://localhost.:8080/')).toThrow(/localhost/i);
+  });
+
+  it('classifies a non-HTTP protocol rejection as an SSRF block', () => {
+    let caught: unknown;
+    try {
+      validateUrlForSSRFSync('ftp://example.com/');
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect(isSsrfBlockError(caught)).toBe(true);
   });
 
   it('blocks IPv4 private/loopback literals', () => {

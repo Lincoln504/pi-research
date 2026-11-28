@@ -36,8 +36,8 @@ export function getTeamSize(complexity: 1 | 2 | 3): number {
  * Level 1 (Normal) always runs a single researcher — it is the simple, fast lane, and
  * one focused researcher handles normal-complexity queries. This is structural, not a
  * prompt nudge: the flag cannot turn it off. Level 2 and 3 follow the
- * `SINGLE_RESEARCHER` config flag (default false → flexible delegation; true → one
- * researcher carrying the full team budget).
+ * `SINGLE_RESEARCHER` config flag (default true → one researcher carrying the full team
+ * budget; false → a parallel team).
  *
  * This is the single source of truth for "how many researchers": the coordinator
  * guidance, the router clamp, and the query-cap all read this, so there is no second

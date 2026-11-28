@@ -45,8 +45,8 @@ interface PiSessionState {
   masterRemove: (() => void) | null;
   /** Steering messages captured for this Pi session */
   steeringMessages: SteeringMessage[];
-  /** Timestamp of the last global abort for this Pi session */
-  lastAbortAt?: number;
+  /** Working directory the session's research runs resolved their config from */
+  cwd?: string;
 }
 
 /**
@@ -82,7 +82,6 @@ function getPiState(piSessionId: string | undefined): PiSessionState {
       masterUpdate: null,
       masterRemove: null,
       steeringMessages: [],
-      lastAbortAt: 0,
     };
     piSessions.set(sid, state);
   }
@@ -407,9 +406,10 @@ function notifyOrderChange(piSessionId: string | undefined): void {
 /**
  * Register a panel state for a research run
  */
-export function registerSessionPanel(piSessionId: string | undefined, researchId: string, panel: ResearchPanelState): void {
+export function registerSessionPanel(piSessionId: string | undefined, researchId: string, panel: ResearchPanelState, cwd?: string): void {
   const sid = normalizeSessionId(piSessionId);
   const state = getPiState(sid);
+  if (cwd) state.cwd = cwd;
   state.panels.set(researchId, panel);
   
   if (!state.order.includes(researchId)) {
@@ -474,7 +474,9 @@ export function refreshAllSessions(piSessionId: string | undefined): void {
     clearTimeout(state.refreshTimeout);
   }
 
-  const debounceMs = getConfig().TUI_REFRESH_DEBOUNCE_MS;
+  // The run's own working directory, not the process cwd: a per-project config.env
+  // (PI_RESEARCH_* in the project's config) must drive this session's debounce.
+  const debounceMs = getConfig(state.cwd).TUI_REFRESH_DEBOUNCE_MS;
   state.refreshTimeout = setTimeout(() => {
     try {
       const validIds = state.order.filter(id => state.panels.has(id));
@@ -583,9 +585,6 @@ export function abortAllSessions(piSessionId: string | undefined): void {
   const sid = normalizeSessionId(piSessionId);
   const state = piSessions.get(sid);
   if (!state) return;
-  
-  state.lastAbortAt = Date.now();
-  
   for (const controller of state.aborts.values()) {
     controller.abort();
   }
@@ -940,12 +939,18 @@ export function getPiActiveSessionOrder(piSessionId: string | undefined): string
 }
 
 /**
- * Get the total count of all active research sessions across all Pi sessions.
+ * Get the total count of all active research runs across all Pi sessions.
+ *
+ * Counts `aborts`, not `order`: every run registers an abort (headless
+ * included), while `order` is populated only by registerSessionPanel, which
+ * the TUI path alone calls. Counting panels made a headless/SDK run invisible
+ * to the input and steering gates in src/index.ts, so steering was silently
+ * dead outside the TUI.
  */
 export function getActiveSessionCount(): number {
   let count = 0;
   for (const state of piSessions.values()) {
-    count += state.order.length;
+    count += state.aborts.size;
   }
   return count;
 }

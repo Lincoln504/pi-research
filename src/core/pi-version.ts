@@ -166,8 +166,21 @@ export const PI_MIN_VERSION: SemverParts = { major: 0, minor: 99, patch: 0 };
  * contract method (see `HOST_INTERNAL_HELPERS`). The built-in `createReadTool()` /
  * `createGrepTool()` factories this package wraps are unchanged, and `package.json` still
  * pins `typebox` at `1.3.27`, so the lockstep rule and the 0.99.0 floor are unchanged.
+ *
+ * 1.6.0, 1.6.1 and 1.7.0 (verified 2026-11-28 against the published 1.7.0 tarball and its
+ * declarations): 1.6.0's breaking change makes a component's `render()` return
+ * `readonly string[]` and lets `Container` reuse its array while unchanged. This package's
+ * two widgets build a fresh array on every call and copy the SettingsList output they
+ * filter, so nothing mutates shared render state. 1.6.1 removes
+ * `SettingsManager.getShowCacheMissNotices()`/`setShowCacheMissNotices()` and makes
+ * `after_provider_response` fire for HTTP error responses and for every retried attempt;
+ * this package called neither removed method and now collapses a repeated 429 pair into
+ * one notification. 1.7.0 removes the install-telemetry setting and `PI_TELEMETRY`,
+ * neither of which this package reads. Every `@earendil-works/*` symbol this package
+ * imports still exists in the 1.7.0 declarations, the host still pins `typebox` at
+ * `1.3.27`, and all four type-checks (TypeScript 6 and 7, src and tests) pass against it.
  */
-export const PI_TESTED_MAX_VERSION: SemverParts = { major: 1, minor: 5, patch: 0 };
+export const PI_TESTED_MAX_VERSION: SemverParts = { major: 1, minor: 7, patch: 0 };
 
 export type PiCompatibilityLevel = 'ok' | 'unparseable' | 'too-old' | 'untested';
 

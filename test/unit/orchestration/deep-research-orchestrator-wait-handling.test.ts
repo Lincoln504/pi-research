@@ -86,7 +86,7 @@ describe('Deep Research Orchestrator - Wait Handling', () => {
       distributeSearchResults: vi.fn().mockResolvedValue(undefined),
       runResearchers: vi.fn().mockResolvedValue(undefined),
       runSearchBurst: vi.fn().mockResolvedValue([]),
-      storeLinkDescriptions: vi.fn().mockResolvedValue(undefined),
+      storeSynthesisDescriptions: vi.fn().mockResolvedValue(undefined),
       cleanupResearchServices: vi.fn().mockResolvedValue(undefined),
     };
 

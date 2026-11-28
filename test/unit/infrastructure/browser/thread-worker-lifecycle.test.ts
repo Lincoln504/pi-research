@@ -160,8 +160,11 @@ describe('thread-worker-lifecycle IPC guards', () => {
 
             markWorkerBootstrap('ab12');
 
-            // fs.appendFile is fire-and-forget; give it a tick.
-            await new Promise((r) => setTimeout(r, 50));
+            // fs.appendFile is fire-and-forget: poll instead of sleeping a fixed tick,
+            // so a loaded worker pool cannot read a partially written line.
+            await vi.waitFor(async () => {
+                expect(await fs.readFile(logFile, 'utf8')).toContain('Bootstrap complete');
+            }, { timeout: 2000 });
 
             const contents = await fs.readFile(logFile, 'utf8');
             expect(contents).toContain('Bootstrap complete');
@@ -171,11 +174,24 @@ describe('thread-worker-lifecycle IPC guards', () => {
         });
 
         it('writes nothing when PI_RESEARCH_LOG_FILE is unset', async () => {
-            markWorkerBootstrap('ab12');
-            await new Promise((r) => setTimeout(r, 20));
-            // No file should have been created anywhere; nothing to assert beyond
-            // no throw. (Log path unset → early return.)
-            expect(true).toBe(true);
+            const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'twl-unset-'));
+            const logFile = path.join(dir, 'worker.log');
+            try {
+                // First call with the variable set writes the marker.
+                process.env['PI_RESEARCH_LOG_FILE'] = logFile;
+                markWorkerBootstrap('before-unset');
+                await vi.waitFor(async () => {
+                    expect(await fs.readFile(logFile, 'utf8')).toContain('before-unset');
+                }, { timeout: 2000 });
+
+                // With the variable unset, the next call must not append anything.
+                delete process.env['PI_RESEARCH_LOG_FILE'];
+                markWorkerBootstrap('after-unset');
+                await new Promise((r) => setTimeout(r, 50));
+                expect(await fs.readFile(logFile, 'utf8')).not.toContain('after-unset');
+            } finally {
+                delete process.env['PI_RESEARCH_LOG_FILE'];
+            }
         });
     });
 });

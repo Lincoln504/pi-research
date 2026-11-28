@@ -290,20 +290,6 @@ export default async function (pi: ExtensionAPI) {
     logger.error(`[pi-research] WARNING: Config validation failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  // Self-heal cross-harness skill installs: re-point links left stale by an
-  // update and prune ones left dangling by a prior removal. Best-effort — a
-  // filesystem hiccup here must never block activation. (npm does not run our
-  // preuninstall on uninstall, so this startup pass is the reliable GC.)
-  try {
-    const { reconcileSkillInstalls } = await import('./skill-install/skill-installer.ts');
-    const r = reconcileSkillInstalls();
-    if (r.repointed.length || r.pruned.length) {
-      logger.info(`[pi-research] Skill links reconciled: ${r.repointed.length} re-pointed, ${r.pruned.length} pruned`);
-    }
-  } catch (err) {
-    logger.debug('[pi-research] Skill reconcile skipped:', err);
-  }
-
   // Primary cleanup path for pi -p (print mode) and normal session end.
   // Only arm force-exit and mark PI_PROCESS_EXITING on a genuine quit — not on
   // reload/new/resume/fork where the process continues under a rebuilt extension.
@@ -377,7 +363,58 @@ export default async function (pi: ExtensionAPI) {
     }
   };
   syncKnowledgeSearchExposure();
+  // Deferred startup work. pi's extension contract says not to start background
+  // resources (filesystem sweeps, timers) from the factory, which also runs for
+  // invocations that never open a session (`pi config`, startup pickers). The
+  // first session_start is the contract's start line; a process-wide flag keeps
+  // /resume and /new from repeating the work.
+  let startupWorkScheduled = false;
+  function scheduleStartupWork(): void {
+    if (startupWorkScheduled) return;
+    startupWorkScheduled = true;
+
+    // Self-heal cross-harness skill installs: re-point links left stale by an
+    // update and prune ones left dangling by a prior removal. Best-effort — a
+    // filesystem hiccup here must never block the session. (npm does not run our
+    // preuninstall on uninstall, so this pass is the reliable GC.)
+    void (async () => {
+      try {
+        const { reconcileSkillInstalls } = await import('./skill-install/skill-installer.ts');
+        const r = reconcileSkillInstalls();
+        if (r.repointed.length || r.pruned.length) {
+          logger.info(`[pi-research] Skill links reconciled: ${r.repointed.length} re-pointed, ${r.pruned.length} pruned`);
+        }
+      } catch (err) {
+        logger.debug('[pi-research] Skill reconcile skipped:', err);
+      }
+    })();
+
+    // Log health status shortly after the session starts (non-blocking). Track +
+    // unref the handle: unref() so a short `pi -p` run isn't held open up to 2s
+    // waiting on it, and clear it on shutdown so a fast reload/deactivate doesn't
+    // leave it pending to fire against disposed services.
+    const healthTimer = setTimeout(async () => {
+      try {
+        const health = await healthRegistry.runAll();
+        const statusIcon = health.status === 'healthy' ? '[OK]' :
+                          health.status === 'degraded' ? '[WARN]' : '[ERROR]';
+        const failedComponents = health.components.filter((c) => !c.healthy).map((c) => c.component).join(', ');
+
+        if (health.status === 'healthy') {
+          logger.log(`[pi-research] ${statusIcon} System health check passed. All components operational.`);
+        } else {
+          logger.warn(`[pi-research] ${statusIcon} System health check: ${health.status}. Failed: ${failedComponents || 'none'}`);
+        }
+      } catch (error) {
+        logger.warn('[pi-research] Startup health check failed (non-fatal):', error);
+      }
+    }, 2000);
+    if (healthTimer.unref) healthTimer.unref();
+    shutdownManager.register(async () => clearTimeout(healthTimer));
+  }
+
   pi.on('session_start', async (_event: SessionStartEvent, ctx: ExtensionContext) => {
+    scheduleStartupWork();
     syncKnowledgeSearchExposure(ctx);
   });
 
@@ -617,20 +654,23 @@ export default async function (pi: ExtensionAPI) {
     // directly.)
     const isResearcher = event.systemPrompt?.includes('RESEARCHER_AGENT_MARKER');
     if (isResearcher) {
-      return { systemPrompt: event.systemPrompt };
+      // Do not return the prompt: returning `systemPrompt` from this hook sets
+      // pi's forceSystemPrompt, which replaces the whole request head.
+      return undefined;
     }
 
     const eCtx = ctx as ExtendedExtensionContext;
     const normalizedSid = normalizeSessionId(eCtx.sessionId);
     const steeringMessages = getSteeringMessages(normalizedSid);
-    let injectedSystemPrompt = event.systemPrompt;
+    let steeringText = '';
+    let researchText = '';
 
     const activeCount = getActiveSessionCount();
     const hasSteeringMessages = steeringMessages.length > 0;
     const shouldInjectSteering = hasSteeringMessages && activeCount > 0;
 
     if (shouldInjectSteering) {
-      injectedSystemPrompt += '\n\n### ADDITIONAL CONSIDERATIONS\n' +
+      steeringText = '### ADDITIONAL CONSIDERATIONS\n' +
         'The user has provided the following additional considerations for this task:\n' +
         steeringMessages.map(m => `- ${m.text}`).join('\n');
     }
@@ -668,16 +708,37 @@ export default async function (pi: ExtensionAPI) {
         // "— MANDATORY FIRST STEP") through its terminating `---` rule.
         researchPrompt = researchPrompt.replace(/\n\*\*KNOWLEDGE SEARCH[\s\S]*?\n---\n/m, '\n---\n');
       }
-      
-      return {
-        systemPrompt: injectedSystemPrompt + '\n\n' + researchPrompt
-      };
+
+      researchText = researchPrompt;
     }
 
-    return { systemPrompt: injectedSystemPrompt };
+    if (!steeringText && !researchText) return undefined;
+
+    // pi >=1.6 exposes mutable prompt sections. Append to them and return undefined:
+    // returning `systemPrompt` sets forceSystemPrompt, and a forced prompt is sent as
+    // the request's whole head with no sections, so every section a later handler adds
+    // is dropped. The built-in MCP extension runs after disk extensions and sets
+    // mcp_servers, which is exactly the section that disappeared.
+    const sections = event.systemPromptOptions?.sections;
+    if (sections) {
+      if (steeringText) sections['steering'] = steeringText;
+      if (researchText) sections['research'] = researchText;
+      return undefined;
+    }
+
+    // Older hosts (peer range >=0.99) have no sections object; keep the original
+    // whole-prompt return, which is the only way to add text there.
+    const promptTail = (steeringText ? `\n\n${steeringText}` : '') + (researchText ? `\n\n${researchText}` : '');
+    return { systemPrompt: event.systemPrompt + promptTail };
   });
 
-  // Monitor provider responses for diagnostics
+  // Monitor provider responses for diagnostics.
+  // pi 1.6.1 fires this hook for HTTP error responses and for every retried
+  // attempt, so one rate limit now arrives once per attempt (maxRetries + 1).
+  // Collapse a repeated status/retry-after pair into one log line and one toast;
+  // otherwise a single throttled request produced four notifications.
+  let lastRateLimitSignature = '';
+  let lastRateLimitAt = 0;
   pi.on('after_provider_response', async (event: AfterProviderResponseEvent, ctx: ExtensionContext) => {
     const { status, headers } = event;
 
@@ -685,6 +746,11 @@ export default async function (pi: ExtensionAPI) {
       logger.warn(`[pi-research] Provider server error: ${status}`, { headers });
     } else if (status === 429) {
       const retryAfter = headers?.['retry-after'];
+      const signature = `${status}|${retryAfter ?? ''}`;
+      const now = Date.now();
+      if (signature === lastRateLimitSignature && now - lastRateLimitAt <= 30_000) return;
+      lastRateLimitSignature = signature;
+      lastRateLimitAt = now;
       logger.warn(`[pi-research] Rate limited by provider`, { retryAfter });
       if (retryAfter && ctx.hasUI) {
         ctx.ui.notify(`Rate limited. Retry in ${retryAfter}s.`, 'warning');
@@ -693,28 +759,6 @@ export default async function (pi: ExtensionAPI) {
       logger.warn(`[pi-research] Provider error: ${status}`, { headers });
     }
   });
-
-  // Log health status at startup (non-blocking). Track + unref the handle: unref() so a
-  // short `pi -p` run isn't held open up to 2s waiting on it, and clear it on shutdown so a
-  // fast reload/deactivate doesn't leave it pending to fire against disposed services.
-  const healthTimer = setTimeout(async () => {
-    try {
-      const health = await healthRegistry.runAll();
-      const statusIcon = health.status === 'healthy' ? '[OK]' :
-                        health.status === 'degraded' ? '[WARN]' : '[ERROR]';
-      const failedComponents = health.components.filter((c) => !c.healthy).map((c) => c.component).join(', ');
-
-      if (health.status === 'healthy') {
-        logger.log(`[pi-research] ${statusIcon} System health check passed. All components operational.`);
-    } else {
-        logger.warn(`[pi-research] ${statusIcon} System health check: ${health.status}. Failed: ${failedComponents || 'none'}`);
-      }
-    } catch (error) {
-      logger.warn('[pi-research] Startup health check failed (non-fatal):', error);
-    }
-  }, 2000);
-  if (healthTimer.unref) healthTimer.unref();
-  shutdownManager.register(async () => clearTimeout(healthTimer));
 
   logger.log('[pi-research] Extension loaded');
 }

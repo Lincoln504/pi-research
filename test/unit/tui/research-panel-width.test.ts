@@ -23,13 +23,15 @@ const theme = { fg: (_c: string, t: string) => t } as unknown as Theme;
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
-function render(state: ReturnType<typeof createInitialPanelState>, width: number): string[] {
+function render(state: ReturnType<typeof createInitialPanelState>, width: number): readonly string[] {
   const component = createMasterResearchPanel('width-test-session', () => [state])({} as never, theme);
+  // pi 1.6 returns readonly string[] from a component's render(); keep the
+  // read-only type through so a mutation would be a compile error.
   return component.render(width);
 }
 
 /** Box rows are lines 1..4 (line 0 is the header, lines 5+ are steering/hints). */
-function boxRows(lines: string[]): string[] {
+function boxRows(lines: readonly string[]): string[] {
   return lines.slice(1, 5);
 }
 

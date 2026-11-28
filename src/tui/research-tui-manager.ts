@@ -9,7 +9,7 @@
  */
 
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
-import type { TUI } from '@earendil-works/pi-tui';
+import type { Component, TUI } from '@earendil-works/pi-tui';
 import { logger } from '../logger.ts';
 import type { Theme } from '../types/research-panel-types.ts';
 import {
@@ -88,7 +88,7 @@ export function createResearchTuiManager(
   let refreshScheduled = false;
 
   // Register the panel state
-  registerSessionPanel(piSessionId, researchId, panelState);
+  registerSessionPanel(piSessionId, researchId, panelState, ctx.cwd);
 
   /**
    * Debounced refresh to avoid excessive UI updates
@@ -115,13 +115,21 @@ export function createResearchTuiManager(
             // downstream 100ms refreshAllSessions debounce.
   };
 
+  // The widget is registered ONCE and repainted in place. pi's setExtensionWidget()
+  // disposes the existing component, re-runs the factory, rebuilds the container and
+  // re-lays out on every call, so the old re-register-per-frame path allocated and
+  // disposed a component tree 30 times a second during the wave animation. The
+  // component's render() reads the live panel snapshot, so requestRender() is enough.
+  let masterComponent: Component | null = null;
+  let masterTui: TUI | null = null;
+
   /**
-   * Initialize the master widget
+   * Initialize the master widget (registers it once; later paints reuse it)
    */
   const initializePanel = () => {
     // Only initialize if in TUI mode and UI is available
     if (ctx.mode !== 'tui' || !ctx.hasUI) return;
-    
+
     // Do not initialize background widgets if a foreground interactive menu is active
     if (isInteractiveTuiActive()) return;
 
@@ -129,27 +137,32 @@ export function createResearchTuiManager(
       // Get active panels lazily to avoid circular dependencies
       return getActivePanelsForSession(piSessionId);
     });
-    
-    ctx.ui.setWidget(masterWidgetId, (tui: TUI, theme: Theme) => masterPanelCreator(tui, theme), { placement: 'aboveEditor' });
+
+    ctx.ui.setWidget(masterWidgetId, (tui: TUI, theme: Theme) => {
+      masterTui = tui;
+      masterComponent = masterPanelCreator(tui, theme);
+      return masterComponent;
+    }, { placement: 'aboveEditor' });
   };
 
-  // Register master update function (re-registers the widget to trigger a render)
-  // setExtensionWidget() removes the old widget before adding the new one — no stacking.
+  // Register master update function: repaint the registered widget in place.
   // Calling refreshAllSessions() here would cause an infinite loop:
   //   debouncedRefresh → refreshAllSessions → masterUpdate → refreshAllSessions → …
   registerMasterUpdate(piSessionId, () => {
     // Only update if in TUI mode and UI is available
     if (ctx.mode !== 'tui' || !ctx.hasUI) return;
-    
+
     // Do not update background widgets if a foreground interactive menu is active!
     // This prevents the background research widget from fighting with the settings menu,
     // which causes the terminal cursor to jump and "spam" duplicates down the screen.
     if (isInteractiveTuiActive()) return;
 
-    const masterPanelCreator = createMasterResearchPanel(piSessionId, () => {
-      return getActivePanelsForSession(piSessionId);
-    });
-    ctx.ui.setWidget(masterWidgetId, (tui: TUI, theme: Theme) => masterPanelCreator(tui, theme), { placement: 'aboveEditor' });
+    if (!masterComponent || !masterTui) {
+      initializePanel();
+      return;
+    }
+    masterComponent.invalidate();
+    masterTui.requestRender();
   });
 
   // Register the remover so a foreground menu can fully hide the live panel.
@@ -158,6 +171,10 @@ export function createResearchTuiManager(
   // rows the panel occupied — preventing ghost/stacked panels on close.
   registerMasterRemove(piSessionId, () => {
     if (ctx.mode !== 'tui' || !ctx.hasUI) return;
+    // pi disposes the component it holds; drop our references so the next update
+    // registers a fresh one instead of invalidating a detached tree.
+    masterComponent = null;
+    masterTui = null;
     (ctx.ui as unknown as { setWidget: (k: string, c?: unknown) => void }).setWidget(masterWidgetId, undefined);
   });
 

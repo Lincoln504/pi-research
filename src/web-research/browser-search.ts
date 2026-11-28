@@ -311,8 +311,6 @@ export async function performSearch(
     // Detect total failure: if every valid query returned empty, the worker pool is likely dead.
     const totalResults = Array.from(resultMap.values()).reduce((sum, r) => sum + r.length, 0);
     if (totalResults === 0 && filteredQueries.length > 0) {
-        metrics.increment('browser_search_total_failures_total', 1);
-        
         let reason = `all ${filteredQueries.length} queries returned no results`;
         if (timeoutCount === filteredQueries.length) {
             reason = `all ${filteredQueries.length} queries timed out after ${QUERY_TIMEOUT_MS}ms`;
@@ -339,6 +337,11 @@ export async function performSearch(
                 (sampleWorkerError ? ` Last worker error: ${sampleWorkerError}` : '')
             );
         }
+
+        // One increment per failed burst, labelled with the cause the branch above
+        // did not claim. Counting both a base and a labelled series made a
+        // `sum by name` read the same failure twice.
+        metrics.increment('browser_search_total_failures_total', 1, { cause: 'no_results' });
 
         // Name the actual cause when the configured proxy is the cause. Without
         // this the message lists three hypotheses (workers, DuckDuckGo, load) and

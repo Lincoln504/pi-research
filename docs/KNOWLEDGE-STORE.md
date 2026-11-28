@@ -95,8 +95,13 @@ which keeps its use deterministic:
 1. Before each researcher starts, the orchestrator searches the store for the
    researcher's goal and injects any matching historical URLs — each with its prior
    summary — into that researcher's prompt as suggested starting points to re-scrape.
-2. After the round, the cited URLs and their descriptions are enqueued into the
-   writer queue for the next session.
+2. When the run finishes, the sources cited by the final report are enqueued into
+   the writer queue for the next session. Each row is a cited URL plus its
+   description: the description the report gives, or, when the citation list was
+   rebuilt from scrape provenance and carries none, the start of the page's cached
+   scraped text (whitespace-collapsed, at most 800 characters). A source with neither
+   is skipped rather than stored with placeholder text, because the description is what
+   is embedded. The report body itself is not stored.
 
 Separately, the `research_knowledge_search` tool (and the SDK's `searchKnowledge()`)
 lets the model query the store directly: it rehydrates the most relevant stored

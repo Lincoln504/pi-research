@@ -77,11 +77,16 @@ export function validateUrlForSSRFSync(url: string): boolean {
   // Without this every pattern/literal check below silently misses bracketed
   // IPv6 literals — e.g. http://[::1]/ and http://[::ffff:127.0.0.1]/ (which Node
   // normalizes to the hex form [::ffff:7f00:1]) would bypass the guard entirely.
-  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  // A trailing dot makes a name a fully-qualified domain name ("localhost." resolves
+  // to 127.0.0.1), so it must be stripped before the localhost/pattern checks — the
+  // proxy's own guard in scripts/lib/private-addresses.mjs already does this.
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     metrics.increment('scrape_ssrf_blocks_total', 1, { block_type: 'invalid_protocol' });
-    throw new Error('Only HTTP/HTTPS protocols are allowed');
+    // The wording matters: isSsrfBlockError() classifies a block by the
+    // "not allowed" wording all the sibling rejections share.
+    throw new Error('Only HTTP/HTTPS URLs are allowed (this protocol is not allowed)');
   }
 
   // Test-only affordance: when PI_RESEARCH_ALLOW_LOOPBACK_SCRAPE=true, permit
@@ -144,7 +149,7 @@ export async function validateUrlForSSRF(url: string): Promise<void> {
   // so the DNS pass (which would reject localhost→127.0.0.1) must be skipped.
   if (validateUrlForSSRFSync(url)) return;
 
-  const hostname = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const hostname = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
 
   // Resolve hostname via DNS (both IPv4 and IPv6) and check all resulting addresses.
   // This catches DNS rebinding, AAAA-only hosts (::1, fc00::/7) and other

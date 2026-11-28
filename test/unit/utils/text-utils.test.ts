@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { extractText, ensureAssistantResponse, parseCitations, stripThinkingTags, truncateWithMarker, formatDuration, extractToolResults } from '../../../src/utils/text-utils';
+import { deriveDescriptionFromContent, extractText, ensureAssistantResponse, parseCitations, stripThinkingTags, truncateWithMarker, formatDuration, extractToolResults } from '../../../src/utils/text-utils';
 import { stripTrailingLlmPunctuation } from '../../../src/utils/url-utils';
 
 describe('text-utils', () => {
@@ -514,5 +514,30 @@ describe('text-utils', () => {
       const session = { messages: [] } as any;
       expect(extractToolResults(session)).toBe('');
     });
+  });
+});
+
+describe('deriveDescriptionFromContent', () => {
+  it('collapses whitespace into one paragraph', () => {
+    expect(deriveDescriptionFromContent('  Some\n\n  scraped\tcontent  ')).toBe('Some scraped content');
+  });
+
+  it('returns empty for missing or blank content', () => {
+    expect(deriveDescriptionFromContent(undefined)).toBe('');
+    expect(deriveDescriptionFromContent('   \n\t ')).toBe('');
+  });
+
+  it('cuts under the limit at a word boundary', () => {
+    const text = `${'word '.repeat(300)}end`;
+    const derived = deriveDescriptionFromContent(text, 100);
+    expect(derived.length).toBeLessThanOrEqual(100);
+    expect(derived.endsWith(' ')).toBe(false);
+    expect(text.startsWith(derived)).toBe(true);
+  });
+
+  it('never leaves a lone surrogate when the cut lands inside a pair', () => {
+    // One astral character straddles the limit: back off one UTF-16 unit.
+    const derived = deriveDescriptionFromContent(`${'a'.repeat(9)}\u{1F600}`, 10);
+    expect(derived).toBe('a'.repeat(9));
   });
 });

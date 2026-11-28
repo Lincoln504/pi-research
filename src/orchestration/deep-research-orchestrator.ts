@@ -172,7 +172,7 @@ export class DeepResearchOrchestrator {
     }
 
     logger.log(`[DeepOrchestrator] Starting multi-round research (complexity ${complexity}) for: "${query}" (Run: ${researchId})`);
-    metrics.increment('research_sessions_total', 1, { mode: 'deep', complexity: String(complexity) });
+    metrics.increment('research_sessions_total', 1, { mode: 'deep', complexity: String(complexity), status: 'success' });
 
     // Fire onStart observer event
     observer?.onStart?.(query, complexity);
@@ -550,20 +550,12 @@ export class DeepResearchOrchestrator {
 
         // Esc/abort responsiveness: runResearchers returns NORMALLY when the signal
         // fires (researchers are individually aborted), so without this check a
-        // cancelled run would still perform the full post-round embedding pass
-        // (storeLinkDescriptions → writer.drain) before the loop-top guard throws.
-        // Throw here instead — the catch below returns the partial fallback report.
-        // Skipping the store pass is safe: nothing has been enqueued for this round
-        // yet, and the FTS rebuild is an optimization pass (see cleanup below), not
-        // required for durability of previously drained rows.
+        // cancelled run would still run the round's evaluation before the loop-top
+        // guard throws. Throw here instead — the catch below returns the partial
+        // fallback report.
         if (signal?.aborted) throw new Error('Research aborted');
 
-        // 4. Store synthesized descriptions for semantic search
-        // Show embedding indicator in eval box while embedding runs
-        observer?.onEvaluationProgress?.('embedding');
-        await orchestrationService.storeLinkDescriptions(researchId, this.currentRound, researchId, this.config, ctx);
-
-        // 5. Evaluation Phase
+        // 4. Evaluation Phase
         observer?.onEvaluationProgress?.('evaluating');
 
         // Counted at the END of a round that actually researched, which is what the
@@ -708,6 +700,12 @@ export class DeepResearchOrchestrator {
         }
       } catch { /* result is not JSON — use as-is */ }
 
+      // The model-authored synthesis, captured before any fallback material is
+      // appended: citations must be parsed from what the lead actually wrote, never
+      // from researcher/tool text (scraped page content could forge a CITED LINKS
+      // section and inject its own sources into the store).
+      const authoredSynthesis = result;
+
       if (!result.trim()) {
           if (hasReports) {
               // Content is empty but reports exist — build a fallback synthesis.
@@ -744,6 +742,17 @@ export class DeepResearchOrchestrator {
       // Final post-processing: Ensure CITED LINKS section is accurate and consistent
       const synthesisService = await getService<IResearchSynthesisService>(ServiceNames.RESEARCH_SYNTHESIS_SERVICE, ctx, container);
       result = synthesisService.ensureCitedLinks(researchId, result);
+
+      // Ingest the cited sources into the knowledge store (the report body is never
+      // stored). The lead synthesis is the only artefact a deep run produces that
+      // carries URL + Description pairs: researcher sessions store raw tool output,
+      // which `parseCitations` cannot read, so the old per-round ingest stored nothing
+      // and the store went stale (issue #25). `authoredSynthesis` is passed first
+      // because `ensureCitedLinks` rebuilds the list from scrape provenance and drops
+      // the model-written descriptions; the rewritten report is the URL-only fallback.
+      observer?.onEvaluationProgress?.('embedding');
+      await orchestrationService.storeSynthesisDescriptions(
+        researchId, [authoredSynthesis, result], this.currentRound, this.config, ctx);
 
       // Append steering guidance — all consumed messages throughout the session
       const finalSteeringMessages = getActiveSteeringMessages(this.options.sessionId);

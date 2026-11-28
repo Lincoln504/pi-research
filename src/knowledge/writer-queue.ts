@@ -148,14 +148,19 @@ export class WriterQueue implements IWriterQueue {
   private async _ingestInner(item: IngestionItem): Promise<void> {
     const incomingType = (item.metadata?.['ingestionType'] as string | undefined) ?? 'synthesis-description';
 
+    // Every skip is counted: this counter is the only signal that an ingestion was
+    // lost, and the normal-lifecycle skips (empty body, store closing) are exactly
+    // the ones a silent store relies on.
     if (!item.markdown) {
       logger.warn(`[writer-queue] Skipping ingest for ${item.url} — markdown is empty`);
+      metrics.increment('knowledge_ingest_dropped_total', 1, { reason: 'empty_markdown' });
       return;
     }
 
     // FIX (Issue 3/4): Validate URL format to prevent storing hallucinated/malformed URLs
     if (!validateUrl(item.url)) {
       logger.warn(`[writer-queue] Skipping ingest — URL failed validation: ${item.url}`);
+      metrics.increment('knowledge_ingest_dropped_total', 1, { reason: 'invalid_url' });
       return;
     }
 
@@ -168,6 +173,7 @@ export class WriterQueue implements IWriterQueue {
 
     if (this.options.store.isStoreClosed?.()) {
       logger.warn(`[writer-queue] Skipping ingest for ${normalizedUrl} — store is closing`);
+      metrics.increment('knowledge_ingest_dropped_total', 1, { reason: 'store_closing' });
       return;
     }
 
@@ -238,7 +244,10 @@ export class WriterQueue implements IWriterQueue {
       ? this.options.chunker.chunk(item.markdown)
       : [{ text: item.markdown, actual_overlap: 0 }];
 
-    if (rawChunks.length === 0) return;
+    if (rawChunks.length === 0) {
+      metrics.increment('knowledge_ingest_dropped_total', 1, { reason: 'no_chunks' });
+      return;
+    }
 
     // Single timestamp shared by every chunk of this write: it is both the row's
     // recency value and the boundary used to prune the rows this write replaces.

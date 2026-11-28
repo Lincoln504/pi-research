@@ -1,7 +1,8 @@
 /**
  * Deep Research Types
  *
- * Defines the schema for the monolithic ResearchState persisted in the session tree.
+ * Defines the schema for the in-memory ResearchPlan snapshot handed to researcher
+ * tools. Nothing persists it in the session tree.
  */
 
 import { Type, type Static } from 'typebox';

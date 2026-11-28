@@ -120,12 +120,12 @@ export class ResearchSessionService implements IService {
       // bounded awaits — e.g. a researcher retry building a fresh session — was
       // never aborted here; a blanket clear() would silently orphan it live.
       const snapshot = Array.from(sessionMap.entries());
-      const aborts = snapshot.map(([, entry], index) =>
+      const aborts = snapshot.map(([id, entry]) =>
         boundSessionAbort(
           entry.abort().catch((err) => {
-            logger.warn(`[ResearchSessionService] Failed to abort session ${index}:`, err);
+            logger.warn(`[ResearchSessionService] Failed to abort session ${id}:`, err);
           }),
-          () => logger.debug(`[ResearchSessionService] Session ${index} abort did not settle within bound; continuing teardown`),
+          () => logger.debug(`[ResearchSessionService] Session ${id} abort did not settle within bound; continuing teardown`),
         )
       );
       await Promise.all(aborts);
@@ -138,12 +138,12 @@ export class ResearchSessionService implements IService {
     } else {
       const aborts: Promise<void>[] = [];
       for (const sessionMap of this.sessions.values()) {
-        aborts.push(...Array.from(sessionMap.values()).map((entry, index) =>
+        aborts.push(...Array.from(sessionMap.entries()).map(([id, entry]) =>
           boundSessionAbort(
             entry.abort().catch((err) => {
-              logger.warn(`[ResearchSessionService] Failed to abort session ${index}:`, err);
+              logger.warn(`[ResearchSessionService] Failed to abort session ${id}:`, err);
             }),
-            () => logger.debug(`[ResearchSessionService] Session ${index} abort did not settle within bound; continuing teardown`),
+            () => logger.debug(`[ResearchSessionService] Session ${id} abort did not settle within bound; continuing teardown`),
           )
         ));
       }

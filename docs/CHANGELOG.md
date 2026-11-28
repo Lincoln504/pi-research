@@ -5,6 +5,91 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.26] - 2026-11-28
+
+### Fixed
+
+- **Deep research runs now write their sources to the knowledge store (#25).** The writer parsed
+  `CITED LINKS` from per-round researcher reports, but a researcher session stores raw tool output,
+  which has no such section, so every deep run logged "produced no parseable CITED LINKS" and stored
+  nothing while the store went stale. The final synthesis is now the source of record: its citations
+  are read before `ensureCitedLinks()` rewrites the list (that rewrite keeps URLs and drops the
+  model-written descriptions), the rewritten report is a URL-only fallback, and a URL with no
+  description falls back to its cached scraped content (whitespace-collapsed, capped at 800
+  characters). A source with neither is skipped instead of storing `(source: URL)` as the embedded
+  text, and researcher reports are no longer parsed at all — they are attacker-influenceable page
+  text, so reading citations from them was an injection seam. The report body itself is never
+  stored; only each cited source and its description.
+  (`src/orchestration/research-orchestration-service.ts`, `src/orchestration/deep-research-orchestrator.ts`)
+- **Steering reaches headless and SDK runs.** `getActiveSessionCount()` summed the TUI panel list,
+  which only the TUI path populates, so a run without a panel looked inactive: the input hook stopped
+  capturing steering and the system prompt stopped injecting it. It now counts registered run aborts,
+  which every run registers (`src/orchestration/session-state.ts`).
+- **The system prompt is no longer forced, so other extensions' sections survive (pi 1.6+).**
+  Returning `systemPrompt` from `before_agent_start` sets pi's `forceSystemPrompt`, and a forced
+  prompt replaces the request head with no sections — dropping every section a later handler adds.
+  The built-in MCP extension runs after disk extensions and sets `mcp_servers`, which was the visible
+  loss. The handler now appends `research` and `steering` sections in place and returns nothing,
+  keeping the old whole-prompt return only for hosts without the sections object
+  (`src/index.ts`).
+- **One rate limit produces one notification.** pi 1.6.1 fires `after_provider_response` for HTTP
+  errors and for every retried attempt, so a 429 arrived up to four times (one per attempt) and the
+  handler logged and toasted each one. A repeated status/Retry-After pair is now collapsed for 30
+  seconds (`src/index.ts`).
+- **A non-positive `MAX_CONCURRENT_RESEARCHERS` degrades to serial instead of hanging.** A zero or
+  negative per-call SDK override made the capacity wait race an empty set, which never settles
+  (`src/orchestration/research-orchestration-service.ts`).
+- **The research panel repaints in place instead of re-registering the widget every frame.** pi
+  disposes, rebuilds and re-lays out a widget on each `setWidget()` call, so the 30 FPS wave allocated
+  and disposed a component tree thirty times a second. The panel is registered once and later frames
+  call `invalidate()` plus `tui.requestRender()` (`src/tui/research-tui-manager.ts`).
+- **Startup work moved out of the extension factory.** The skill-install reconcile and the 2-second
+  health probe now run on the first `session_start`, as pi's extension contract requires; they no
+  longer run in invocations that never open a session (`src/index.ts`).
+- **A knowledge-store maintenance failure is visible.** A failing FTS rebuild or `optimize()` was
+  logged at `debug` inside the session-cleanup catch, so the store could keep serving a stale index
+  with no signal. It now has its own catch at `warn`
+  (`src/orchestration/research-orchestration-service.ts`).
+- **A service whose `initialize()` throws is disposed.** The instance is published before
+  initialization so dependent services can resolve it, so a failure left any handles it had acquired
+  unreachable (`src/core/service-registry.ts`).
+- **`grep` no longer spends a budget call on a refused path**, and validates against `ctx.cwd`, the
+  same directory the SDK searches (`src/tools/grep.ts`).
+- **The SSRF screen strips a trailing dot before the localhost check**, so `http://localhost./`
+  is blocked like the proxy's own guard, and a protocol rejection is now classified as a blocked URL
+  rather than a generic fetch failure (`src/web-research/scraper-utils.ts`).
+- **The bounded session abort keeps its timer referenced**, so a quiescent event loop runs
+  `onTimeout` instead of exiting mid-teardown (`src/orchestration/abort-utils.ts`).
+- **Smaller fixes:** abort failures log the session id instead of the array index; the TUI refresh
+  debounce follows the run's project config; session-state's dead `lastAbortAt` is gone; a
+  `promise.finally()` derived-promise rejection trap is closed; `research_sessions_total` is no
+  longer double-counted for quick runs and carries a status for deep runs; the browser search
+  failure counter is incremented once per failed burst; every writer-queue skip increments
+  `knowledge_ingest_dropped_total`; stale session-context and deep-research-types docstrings are
+  corrected.
+
+### Changed
+
+- **pi host SDK 1.5.0 → 1.7.0** (`@earendil-works/pi-coding-agent`, `pi-ai`, `pi-tui`; the peer range
+  `>=0.99.0 <2` is unchanged) and the tested ceiling moves from 1.5.0 to 1.7.0. The 1.6.0 component
+  `render(): readonly string[]` change does not affect this package: both widgets build a fresh array
+  per call and copy the SettingsList output they filter.
+- **Dependency bumps.** `eslint` 10.16.0, `@typescript-eslint/*` 8.74.0, `vitest` and
+  `@vitest/coverage-v8` 5.1.2, `vite` 8.4.0, `undici` 8.14.0, `impit` 0.14.9,
+  `poolifier` 6.1.1, `dependency-cruiser` 18.9.0.
+- **Deliberately held:** `playwright-core` stays 1.62.1 because camoufox 0.5.9 declares
+  `playwright-core: "<1.63"`, and 1.65.1 breaks the browser it drives; `apache-arrow` stays 21.1.0
+  because 21.2.0 breaks LanceDB 0.40.0 reads
+  (`Failed to read IPC file: Unable to get root as footer`), `@lancedb/lancedb` stays 0.40.0
+  (0.41.0 remains unverified for this toolchain; its FTS index build timed out in an isolated
+  probe), `typebox` stays 1.3.27 because following the host pin keeps the extension-loader
+  singleton aligned, and `jsdom` stays 30 because 31 declares no Node 25 support and is used only by
+  the YouTube BotGuard VM.
+- **The release job's install gate now uses npm 12**, like every CI leg
+  (`.github/workflows/release.yml`).
+- **README and ARCHITECTURE describe the single-researcher default** instead of the parallel team
+  that became opt-in in 1.7.25.
+
 ## [1.7.25] - 2026-11-08
 
 ### Fixed

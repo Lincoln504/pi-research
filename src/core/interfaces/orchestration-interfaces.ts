@@ -87,7 +87,7 @@ export interface IResearchOrchestration extends IService {
   distributeSearchResults(plan: ResearchPlan, results: QueryResultWithError[], ctx?: unknown): Promise<Map<string, string[]>>;
   runResearchers(options: RunResearchersOptions, researcherLinks?: Map<string, string[]>, storeLinks?: Map<string, StoreUrlEntry[]>, ctx?: unknown): Promise<void>;
   runSearchBurst(queries: string[], config: Config, signal?: AbortSignal, onProgress?: (links: number) => void, ctx?: unknown): Promise<QueryResultWithError[]>;
-  storeLinkDescriptions(sessionId: string, round: number, researchId: string, config: Config, ctx?: unknown): Promise<void>;
+  storeSynthesisDescriptions(researchId: string, synthesisTexts: readonly string[], round: number, config: Config, ctx?: unknown): Promise<void>;
   // Advisory only — logs infrastructure health; research never aborts on the result.
   checkHealth(round: number, researchId?: string, ctx?: unknown, signal?: AbortSignal): Promise<void>;
 }

@@ -16,7 +16,7 @@ import type { QueryResultWithError } from '../web-research/types.ts';
 import type { RunResearchersOptions } from './orchestration-types.ts';
 import { RESEARCHER_LAUNCH_DELAY_MS, RESEARCH_TOOL_NAMES, resolveExcludedTools } from '../constants.ts';
 import { search } from '../web-research/search.ts';
-import { parseCitations } from '../utils/text-utils.ts';
+import { deriveDescriptionFromContent, parseCitations } from '../utils/text-utils.ts';
 import { logger, resetLogger } from '../logger.ts';
 import { healthRegistry } from '../healthcheck/index.ts';
 import { clearSessionCircuitBreaker } from '../infrastructure/browser/browser-error-utils.ts';
@@ -30,7 +30,6 @@ import type {
   ResearchOptions,
   ResearchPlan,
   IPlanningService,
-  IResearchSynthesisService,
 } from '../core/service-interfaces.ts';
 import type { Config } from '../config.ts';
 import { getConfig, DEFAULTS } from '../config.ts';
@@ -274,19 +273,26 @@ export class ResearchOrchestrationService implements IResearchOrchestration {
       if (opts?.skipStoreMaintenance) {
         logger.debug('[ResearchOrchestrationService] Skipping FTS rebuild/optimize (run aborted); next run\'s cleanup will rebuild');
       } else if (resolvedConfig.KNOWLEDGE_STORE_MODE !== 'none') {
-        const ksService = await getService<IKnowledgeStoreService>(ServiceNames.KNOWLEDGE_STORE, ctx, container);
-        if (ksService && ksService.isReady()) {
-          const store = await ksService.getStore();
-          if (store) {
-            logger.info('[ResearchOrchestrationService] Rebuilding FTS index after research run');
-            const rebuilt = await store.rebuildFtsIndex();
-            // Only compact/prune when the FTS index was actually rebuilt — i.e. the
-            // run changed the data. A no-op run skips both, so steady-state loops no
-            // longer accumulate orphaned index/version files (the disk-bloat fix).
-            if (rebuilt) {
-              await store.optimize();
+        // Own try/catch: a failing index rebuild is a knowledge-store problem, not a
+        // session-cleanup problem, and it must not be hidden at debug level (the
+        // store then keeps serving a stale FTS index with no user-visible signal).
+        try {
+          const ksService = await getService<IKnowledgeStoreService>(ServiceNames.KNOWLEDGE_STORE, ctx, container);
+          if (ksService && ksService.isReady()) {
+            const store = await ksService.getStore();
+            if (store) {
+              logger.info('[ResearchOrchestrationService] Rebuilding FTS index after research run');
+              const rebuilt = await store.rebuildFtsIndex();
+              // Only compact/prune when the FTS index was actually rebuilt — i.e. the
+              // run changed the data. A no-op run skips both, so steady-state loops no
+              // longer accumulate orphaned index/version files (the disk-bloat fix).
+              if (rebuilt) {
+                await store.optimize();
+              }
             }
           }
+        } catch (storeErr) {
+          logger.warn('[ResearchOrchestrationService] Knowledge store maintenance failed (non-fatal):', storeErr);
         }
       }
     } catch (_err) {
@@ -389,7 +395,10 @@ export class ResearchOrchestrationService implements IResearchOrchestration {
     // onResearcherFailure would violate the no-events-after-terminal contract.
     let runTerminated = false;
     // Honour MAX_CONCURRENT_RESEARCHERS — prevents resource spikes when a plan has many researchers.
-    const maxConcurrent: number = (orchestratorOptions.config as Config)?.MAX_CONCURRENT_RESEARCHERS ?? DEFAULTS.MAX_CONCURRENT_RESEARCHERS;
+    // Clamped to at least 1: a zero or negative per-call override would make the
+    // capacity wait below race an empty set and never settle, hanging the run.
+    const configuredConcurrency = Number((orchestratorOptions.config as Config)?.MAX_CONCURRENT_RESEARCHERS ?? DEFAULTS.MAX_CONCURRENT_RESEARCHERS);
+    const maxConcurrent = Number.isFinite(configuredConcurrency) ? Math.max(1, Math.floor(configuredConcurrency)) : DEFAULTS.MAX_CONCURRENT_RESEARCHERS;
     const maxFailedResearchers: number = (orchestratorOptions.config as Config)?.MAX_FAILED_RESEARCHERS ?? DEFAULTS.MAX_FAILED_RESEARCHERS;
 
     for (const configItem of researchers) {
@@ -507,7 +516,9 @@ export class ResearchOrchestrationService implements IResearchOrchestration {
 
       // Prune the promise from the active set when it settles so Promise.race works
       // correctly and active.size stays accurate for the concurrency cap.
-      promise.finally(() => active.delete(promise));
+      // then(...) rather than finally(): a derived finally promise is not in
+      // `active`, so a rejection there would be an unhandled rejection trap.
+      promise.then(() => active.delete(promise), () => active.delete(promise));
       active.add(promise);
 
       // Throttled launch to prevent resource spikes (stagger by RESEARCHER_LAUNCH_DELAY_MS,
@@ -585,14 +596,26 @@ export class ResearchOrchestrationService implements IResearchOrchestration {
   }
 
   /**
-   * Store link descriptions to knowledge store for a specific round
-   * @param sessionId - Session identifier
+   * Store the final synthesis's citations in the knowledge store.
+   *
+   * The lead synthesis is the only artefact a deep run produces that carries URL +
+   * Description pairs: researcher sessions store raw tool output, and `parseCitations`
+   * finds no CITED LINKS there, so ingesting researcher reports wrote nothing (issue
+   * #25) while the store went silently stale.
+   *
+   * `synthesisTexts` are read in order and the first non-empty description per URL
+   * wins, so the caller passes the pre-`ensureCitedLinks` report first (it has the
+   * model's descriptions) and the rewritten report second (it has URLs only). A URL
+   * with no description falls back to its cached scraped content; a URL with neither
+   * is skipped rather than stored, because the description is what the chunker embeds.
+   *
+   * @param researchId - Research ID (also the key for cached scraped content)
+   * @param synthesisTexts - Synthesis reports, richest descriptions first
    * @param round - Round number
-   * @param researchId - Research ID
    * @param config - Research configuration
    * @param ctx - Optional extension context for container isolation
    */
-  async storeLinkDescriptions(_sessionId: string, round: number, researchId: string, config: Config, ctx?: unknown): Promise<void> {
+  async storeSynthesisDescriptions(researchId: string, synthesisTexts: readonly string[], round: number, config: Config, ctx?: unknown): Promise<void> {
     // Knowledge store disabled — never load the native vector stack. Mirrors the
     // gates in the quick orchestrator and scrape.ts; without this, resolving the
     // service throws on platforms lacking the native @lancedb binding (e.g. Intel
@@ -604,11 +627,10 @@ export class ResearchOrchestrationService implements IResearchOrchestration {
     try {
       const ksService = await getService<IKnowledgeStoreService>(ServiceNames.KNOWLEDGE_STORE, ctx, container);
       if (!ksService.isReady()) {
-        logger.debug('[ResearchOrchestrationService] Knowledge store not ready, skipping link descriptions');
+        logger.debug('[ResearchOrchestrationService] Knowledge store not ready, skipping synthesis descriptions');
         return;
       }
 
-      const synthesisService = await getService<IResearchSynthesisService>(ServiceNames.RESEARCH_SYNTHESIS_SERVICE, ctx, container);
       // Resolve the writer queue directly from the already-fresh ksService rather
       // than through the WRITER_QUEUE DI registration: that registration caches the
       // FIRST IWriterQueue object it is ever handed, forever — WriterQueue's own
@@ -621,58 +643,60 @@ export class ResearchOrchestrationService implements IResearchOrchestration {
       // above already confirmed is live.
       const writer = await ksService.getWriterQueue();
       if (!writer) {
-        logger.debug('[ResearchOrchestrationService] Writer queue unavailable, skipping link descriptions');
+        logger.debug('[ResearchOrchestrationService] Writer queue unavailable, skipping synthesis descriptions');
         return;
       }
 
-      const roundPrefix = `${round}.`;
-      let enqueued = 0;
-      let researcherCount = 0;
-
-      const allReports = synthesisService.getAllReports(researchId);
-      if (allReports.size === 0) {
-        logger.warn(`[ResearchOrchestrationService] No reports found in synthesis service for researchId ${researchId} round ${round}`);
-      }
-
-      for (const [key, report] of allReports.entries()) {
-        if (!key.startsWith(roundPrefix)) continue;
-        researcherCount++;
-
-        const links = parseCitations(report);
-        if (links.length === 0) {
-          logger.warn(`[ResearchOrchestrationService] Researcher ${key} produced no parseable CITED LINKS - no descriptions stored`);
-          continue;
-        }
-
-        logger.debug(`[ResearchOrchestrationService] Storing ${links.length} citations for researcher ${key}`);
-
-        for (const link of links) {
-          if (link.url) {
-            const cachedContent = getCachedScrapedContent(researchId, link.url) ?? undefined;
-            const markdown = link.description || `(source: ${link.url})`;
-            writer.enqueue({
-              url: normalizeUrl(link.url),
-              markdown: markdown,
-              content: cachedContent,
-              metadata: {
-                researchId,
-                round,
-                researcherId: key,
-                description: link.description || '',
-                sourceOrigin: link.url,
-                source: link.source || 'unknown',
-              }
-            });
-            enqueued++;
+      const cited = new Map<string, { url: string; description: string; source: string }>();
+      for (const text of synthesisTexts) {
+        for (const link of parseCitations(text)) {
+          if (!link.url) continue;
+          const key = normalizeUrl(link.url);
+          const existing = cited.get(key);
+          if (!existing) {
+            cited.set(key, { url: link.url, description: link.description || '', source: link.source || 'unknown' });
+          } else if (!existing.description && link.description) {
+            existing.description = link.description;
           }
         }
       }
 
+      if (cited.size === 0) {
+        logger.warn(`[ResearchOrchestrationService] Final synthesis for ${researchId} carried no parseable CITED LINKS - nothing stored`);
+        return;
+      }
+
+      let enqueued = 0;
+      let skipped = 0;
+      for (const link of cited.values()) {
+        const cachedContent = getCachedScrapedContent(researchId, link.url);
+        const description = link.description || deriveDescriptionFromContent(cachedContent);
+        if (!description) {
+          skipped++;
+          metrics.increment('knowledge_ingest_dropped_total', 1, { reason: 'no_description' });
+          continue;
+        }
+        writer.enqueue({
+          url: normalizeUrl(link.url),
+          markdown: description,
+          content: cachedContent ?? undefined,
+          metadata: {
+            researchId,
+            round,
+            researcherId: 'synthesis',
+            description: link.description,
+            sourceOrigin: link.url,
+            source: link.source,
+          },
+        });
+        enqueued++;
+      }
+
       if (enqueued > 0) {
-        logger.info(`[ResearchOrchestrationService] Enqueued ${enqueued} citations from ${researcherCount} researchers for round ${round}`);
+        logger.info(`[ResearchOrchestrationService] Enqueued ${enqueued} citation(s) from the final synthesis for round ${round}${skipped > 0 ? ` (${skipped} skipped: no description or cached content)` : ''}`);
         await writer.drain();
-      } else if (researcherCount > 0) {
-        logger.warn(`[ResearchOrchestrationService] No valid citations found among ${researcherCount} researchers in round ${round}`);
+      } else {
+        logger.warn(`[ResearchOrchestrationService] No cited source had a description or cached content - nothing stored (${skipped} skipped)`);
       }
     } catch (err) {
       logger.warn('[ResearchOrchestrationService] Failed to store link descriptions (non-fatal):', err);

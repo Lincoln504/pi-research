@@ -17,7 +17,7 @@ import { recordLlmUsage } from '../utils/llm-usage.ts';
 import { logger } from '../logger.ts';
 import { getConfig, type Config } from '../config.ts';
 import { createResearcherSession } from './researcher.ts';
-import { ensureAssistantResponse, parseCitations, isAnalysisFreeSynthesis, synthesisProseBody, stripReportPreamble } from '../utils/text-utils.ts';
+import { deriveDescriptionFromContent, ensureAssistantResponse, parseCitations, isAnalysisFreeSynthesis, synthesisProseBody, stripReportPreamble } from '../utils/text-utils.ts';
 import { getMaxScrapeBatches, resolveExcludedTools, QUICK_THIN_REPORT_NOTICE } from '../constants.ts';
 import { resolveResearchModel, isPromptCachingActiveForModel } from '../core/llm/research-model-resolver.ts';
 import type { ResearchObserver } from '../core/interfaces/observer-interfaces.ts';
@@ -106,11 +106,11 @@ export class QuickResearchOrchestrator {
           // (the dominant 0-result cause under load) is a pure function so it is unit-tested.
           if (isBusyPoolHealthFailure(health)) {
             logger.warn(`[QuickOrchestrator] Browser pool busy — healthcheck probe queued out under load, but the pool is operational. Proceeding; per-task timeouts bound the work.`);
-            metrics.increment('research_sessions_total', 1, { mode: 'quick', complexity: '0', status: 'health_check_busy_proceed' });
+            metrics.increment('research_healthcheck_outcomes_total', 1, { mode: 'quick', status: 'busy_proceed' });
           } else {
             const error = health.error || 'Unknown health check failure';
             logger.error(`[QuickOrchestrator] Health check failed: ${error}`);
-            metrics.increment('research_sessions_total', 1, { mode: 'quick', complexity: '0', status: 'health_check_failed' });
+            metrics.increment('research_healthcheck_outcomes_total', 1, { mode: 'quick', status: 'failed' });
             throw new Error(`Research cannot start: ${error}`);
           }
         }
@@ -448,9 +448,10 @@ export class QuickResearchOrchestrator {
               // registration — that registration caches the first IWriterQueue it
               // is ever handed forever, so it goes stale after a Knowledge
               // Mode/cwd change disposes and rebuilds ksService's internal writer
-              // queue (see research-orchestration-service.ts's storeLinkDescriptions
-              // for the full explanation). ksService.getWriterQueue() always
-              // reflects what initialize() just settled on.
+              // queue (see research-orchestration-service.ts's
+              // storeSynthesisDescriptions for the full explanation).
+              // ksService.getWriterQueue() always reflects what initialize()
+              // just settled on.
               const writer = await ksService.getWriterQueue();
               if (!writer) {
                 logger.debug('[QuickOrchestrator] Writer queue unavailable, skipping link descriptions');
@@ -463,7 +464,14 @@ export class QuickResearchOrchestrator {
               for (const cit of citations) {
                 if (cit.url) {
                   const fullContent = getCachedScrapedContent(this.options.researchId, cit.url);
-                  const markdown = cit.description || `(source: ${cit.url})`;
+                  // The description IS what the chunker embeds, so a citation with
+                  // neither a description nor cached content is skipped instead of
+                  // storing `(source: url)` as semantic content.
+                  const markdown = cit.description || deriveDescriptionFromContent(fullContent);
+                  if (!markdown) {
+                    metrics.increment('knowledge_ingest_dropped_total', 1, { reason: 'no_description' });
+                    continue;
+                  }
                   writer.enqueue({
                     url: normalizeUrl(cit.url),
                     markdown: markdown,
@@ -472,7 +480,7 @@ export class QuickResearchOrchestrator {
                       ingestionType: 'synthesis-description',
                       source: 'researcher',
                       synthesizedAt: new Date().toISOString(),
-                      description: cit.description || '',
+                      description: cit.description || deriveDescriptionFromContent(fullContent, 500),
                       fullContentSnippet: fullContent?.substring(0, 5000)
                     }
                   });

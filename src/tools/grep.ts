@@ -65,25 +65,30 @@ export function createGrepTool(options: {
         };
       }
 
-      if (!options.tracker.recordCall('grep')) {
-        return {
-          content: [{ type: 'text', text: options.tracker.getLimitMessage('grep') }],
-          details: { blocked: true, reason: 'limit_reached' },
-        };
-      }
-
       // Confine the search path to the project before delegating: the SDK's
       // rg process reads whatever path it is given, and the grep `path` is
       // attacker-influenceable (the researcher is fed untrusted web content).
+      // Resolve against the execution context's cwd, the same value the SDK uses,
+      // so the validated path and the searched path are identical by construction.
+      const effectiveCwd = ctx?.cwd ?? cwd;
       const searchDir = (params as { path?: string }).path ?? '.';
-      const searchPath = isAbsolute(searchDir) ? searchDir : resolvePath(cwd, searchDir);
+      const searchPath = isAbsolute(searchDir) ? searchDir : resolvePath(effectiveCwd, searchDir);
       try {
-        await assertReadAllowed(cwd, searchPath);
+        await assertReadAllowed(effectiveCwd, searchPath);
       } catch (err) {
         const msg = err instanceof ReadDeniedError ? err.message : `read denied: ${String(err)}`;
         return {
           content: [{ type: 'text', text: `Grep refused: ${msg}` }],
           details: { error: 'denied_path' },
+        };
+      }
+
+      // Charge the budget only now: a refused path must not spend one of the
+      // limited calls it never searched (the sibling tools validate first too).
+      if (!options.tracker.recordCall('grep')) {
+        return {
+          content: [{ type: 'text', text: options.tracker.getLimitMessage('grep') }],
+          details: { blocked: true, reason: 'limit_reached' },
         };
       }
 

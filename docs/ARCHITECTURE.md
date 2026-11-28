@@ -51,7 +51,8 @@ agent skill can pass). The pi extension's `research` tool has a minimum depth of
 Depth 1–3 — deep (`DeepResearchOrchestrator`): the run proceeds in **rounds**. A round
 is one coordinate → research → route cycle — the round's agenda is planned (by the
 coordinator in round 1, by the research lead's **router** thereafter), a batch of
-**researchers** runs it in parallel, and the router then decides whether to run another
+**researchers** runs it (one sequential researcher by default, a parallel team with
+`PI_RESEARCH_SINGLE_RESEARCHER=false`), and the router then decides whether to run another
 round or end the loop. Two limits apply independently: how many researchers run *within*
 a round, and how many rounds the run may take.
 
@@ -63,15 +64,16 @@ in full, and writes the report — under a corpus budget derived from the model'
 window, reducing in partial passes and merging when the corpus does not fit. The two
 prompts are `src/prompts/system-lead-router.md` and `system-lead-synthesizer.md`.
 
-| Depth | Label  | Researchers per round (max) | Rounds (max) |
-|-------|--------|-----------------------------|--------------|
-| 1     | normal | 2                           | 2            |
-| 2     | deep   | 3                           | 3            |
-| 3     | ultra  | 5                           | 3            |
+| Depth | Label  | Researchers per round (default / max) | Rounds (max) |
+|-------|--------|---------------------------------------|--------------|
+| 1     | normal | 1 / 1                                 | 2            |
+| 2     | deep   | 1 / 3                                 | 3            |
+| 3     | ultra  | 1 / 5                                 | 3            |
 
-These are ceilings, not targets: the coordinator and router use as many researchers
-and rounds as the topic needs. A depth-2 run, for example, may spawn up to 3 researchers
-in each of up to 3 rounds. Queued steering messages (Alt+Enter) can unlock a few extra
+The max column applies only with `PI_RESEARCH_SINGLE_RESEARCHER=false`; by default every
+depth runs one researcher per round. These are ceilings, not targets: the coordinator and
+router use as many researchers and rounds as the topic needs. A depth-2 run with the
+parallel team, for example, may spawn up to 3 researchers in each of up to 3 rounds. Queued steering messages (Alt+Enter) can unlock a few extra
 rounds past the cap (`MAX_EXTRA_ROUNDS_WITH_STEERING`).
 
 The coordinator also runs the initial search burst and distributes its result URLs to

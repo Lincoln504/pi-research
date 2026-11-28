@@ -169,7 +169,11 @@ export async function createResearcherSession(options: CreateResearcherSessionOp
       cwd,
       customTools,
       tools, // Explicit allowlist (BUG-1 fix)
-      sessionManager: SessionManager.inMemory(), // Each researcher gets its own isolated session
+      // Each researcher gets its own isolated session. The cwd is passed here AND
+      // as `cwd` below so sessionManager.getCwd() agrees with ctx.cwd — pi resolves
+      // the session cwd from options.cwd first, but a manager built without one
+      // reports the process cwd to anything that asks it directly.
+      sessionManager: SessionManager.inMemory(cwd),
       settingsManager: researcherSettings,
       model: modelToUse,
       // pi 0.80.8 replaced the SDK's `modelRegistry`/`authStorage` session options

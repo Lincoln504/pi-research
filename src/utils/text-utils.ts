@@ -418,6 +418,31 @@ export function isAnalysisFreeSynthesis(text: string, minProseChars: number): bo
  * Parses the CITED LINKS section from a researcher report, extracting URLs, sources, and their descriptions.
  * Handles both single-line 'URL - description' and multi-line 'Source:'/'Description:' formats.
  */
+/**
+ * Derive a one-chunk knowledge-store description from cached scraped content.
+ *
+ * Used when a final-synthesis citation carries a URL but no description, which is
+ * the normal shape after `ensureCitedLinks()` rebuilds the source list. Whitespace
+ * is collapsed so the stored text is one paragraph, and the cut is taken at a word
+ * boundary under `maxChars`. Returns '' when there is nothing usable, in which case
+ * the caller must skip the URL rather than store a placeholder as semantic content.
+ */
+export function deriveDescriptionFromContent(content: string | undefined, maxChars = 800): string {
+  if (!content) return '';
+  const collapsed = content.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return '';
+  if (collapsed.length <= maxChars) return collapsed;
+  let cut = collapsed.slice(0, maxChars);
+  // slice() counts UTF-16 units, so the cut can land between the halves of a
+  // surrogate pair; a lone surrogate is invalid text that some providers reject
+  // (400) once it reaches a JSON payload.
+  const lastUnit = cut.charCodeAt(cut.length - 1);
+  if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) cut = cut.slice(0, -1);
+  const boundary = cut.lastIndexOf(' ');
+  if (boundary > maxChars * 0.6) cut = cut.slice(0, boundary);
+  return cut.trim();
+}
+
 export function parseCitations(report: string): Citation[] {
   const headerIdx = lastCitedLinksHeaderIndex(report);
   if (headerIdx < 0) return [];

@@ -467,12 +467,10 @@ export function createMasterResearchPanel(
         });
       },
       invalidate(): void {
-        // Propagate up the component tree so the framework's render pipeline
-        // is triggered. 
-        const comp = component as Component & { parent?: { invalidate: () => void } };
-        if (comp.parent && typeof comp.parent.invalidate === 'function') {
-          comp.parent.invalidate();
-        }
+        // Stateless widget: render() rebuilds every line from the run snapshot, so
+        // there is nothing cached to invalidate. pi does not set `parent` on a
+        // widget component (only layout boxes have one), so the old parent hop was
+        // a no-op; a theme change is picked up because the widget is re-registered.
       }
     };
     return component;

@@ -244,6 +244,28 @@ describe('extension entrypoint', () => {
     expect(result.systemPrompt).toContain('MOCK_USAGE_PROMPT');
   });
 
+  it('appends prompt sections in place instead of forcing the whole prompt (pi >=1.6)', async () => {
+    // Regression: returning `systemPrompt` sets pi's forceSystemPrompt, and a
+    // forced prompt replaces the request head with no sections — dropping every
+    // section a later handler adds (the built-in MCP extension runs last and sets
+    // mcp_servers). The handler must mutate systemPromptOptions.sections and
+    // return undefined.
+    const { pi, handlers } = createPiMock();
+    await activate(pi as any);
+
+    const sections: Record<string, string> = { mcp_servers: '<mcp_servers>later section</mcp_servers>' };
+    const event = {
+      systemPrompt: 'ORIGINAL',
+      prompt: 'go',
+      systemPromptOptions: { selectedTools: ['research'], sections },
+    };
+    const result = await handlers.get('before_agent_start')?.(event, {});
+
+    expect(result).toBeUndefined();
+    expect(sections.research).toContain('MOCK_USAGE_PROMPT');
+    expect(sections.mcp_servers).toContain('later section');
+  });
+
   it('does not augment system prompt if research tool is not available', async () => {
     const { pi, handlers } = createPiMock();
     await activate(pi as any);
@@ -256,8 +278,9 @@ describe('extension entrypoint', () => {
     };
     const result = await handlers.get('before_agent_start')?.(event, {});
 
-    expect(result.systemPrompt).toBe('ORIGINAL');
-    expect(result.systemPrompt).not.toContain('MOCK_USAGE_PROMPT');
+    // No research block applies, so the handler leaves the prompt untouched by
+    // returning nothing (returning the prompt would force it on pi >= 1.6).
+    expect(result).toBeUndefined();
   });
 
   it('does NOT append steering to researcher sub-agent prompts (executor copy is authoritative)', async () => {
@@ -265,20 +288,23 @@ describe('extension entrypoint', () => {
     // the executor/quick-orchestrator injection into the researcher's initial user
     // message ("ADDITIONAL USER GUIDANCE") and once more from this hook
     // ("ADDITIONAL CONSIDERATIONS").
-    const { addSteeringMessage, registerSessionPanel, clearAllSessionState } =
+    const { addSteeringMessage, registerSessionAbort, clearAllSessionState } =
       await import('../../src/orchestration/session-state.ts');
     const { pi, handlers } = createPiMock();
     await activate(pi as any);
 
     try {
       // Make steering visible to the hook: a queued message + one active research run.
+      // registerSessionAbort is what every run (headless included) calls, and the
+      // active-count gate reads it; a TUI panel alone no longer counts as active.
       addSteeringMessage(undefined, 'focus on X');
-      registerSessionPanel(undefined, 'run-1', {} as any);
+      registerSessionAbort(undefined, 'run-1', new AbortController());
 
       const researcherEvent = { systemPrompt: 'RESEARCHER_AGENT_MARKER body', prompt: 'go' };
       const researcherResult = await handlers.get('before_agent_start')?.(researcherEvent, {});
-      expect(researcherResult.systemPrompt).toBe('RESEARCHER_AGENT_MARKER body');
-      expect(researcherResult.systemPrompt).not.toContain('ADDITIONAL CONSIDERATIONS');
+      // A researcher prompt is left alone: the handler now returns undefined (it
+      // used to echo the prompt, which forced the whole head on older hosts).
+      expect(researcherResult).toBeUndefined();
 
       // Sanity: the HOST agent (non-researcher) still gets the steering injection.
       const hostEvent = {

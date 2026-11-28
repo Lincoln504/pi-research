@@ -74,10 +74,8 @@ export function createKnowledgeSearchPanel(): (tui: unknown, theme: Theme) => Co
       },
 
       invalidate(): void {
-        const comp = component as Component & { parent?: { invalidate: () => void } };
-        if (comp.parent && typeof comp.parent.invalidate === 'function') {
-          comp.parent.invalidate();
-        }
+        // Stateless widget: render() rebuilds every line, and pi does not set
+        // `parent` on a widget component, so there is nothing to propagate.
       },
     };
 

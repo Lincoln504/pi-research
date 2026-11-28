@@ -95,6 +95,19 @@ describe('tools/grep confinement', () => {
     expect((r.content[0] as any).text).toContain('Grep refused');
   });
 
+  it('does not spend the grep budget on a refused path', async () => {
+    // Validate-before-charge: a denied path searched nothing, so charging it would
+    // let an attacker-influenced probe burn the researcher's local-search budget.
+    const tracker = new ToolUsageTracker({ gathering: 0, grep: 1 });
+    const tool = createGrepTool({ tracker, cwd: proj });
+
+    const denied = await tool.execute('id', { pattern: 'AKIA', path: outside }, undefined, undefined, {} as any);
+    expect(denied.details).toMatchObject({ error: 'denied_path' });
+
+    const allowed = await tool.execute('id', { pattern: 'secret' }, undefined, undefined, {} as any);
+    expect(allowed.details).not.toMatchObject({ blocked: true });
+  });
+
   it('denies a secret file search path inside the project', async () => {
     const tool = createGrepTool({ tracker: createMockTracker(), cwd: proj });
     const r = await tool.execute('id', { pattern: 'DB_PASSWORD', path: '.env' }, undefined, undefined, {} as any);

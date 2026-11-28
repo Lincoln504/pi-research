@@ -1,8 +1,8 @@
 /**
  * Session Context Formatter
  *
- * Formats the full parent session context for the initial coordinator.
- * Returns the uncompacted history of the current conversation branch.
+ * Formats the parent session's conversation for the knowledge-search tool, which
+ * exposes the recent history to the agent as context for store queries.
  */
 
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';

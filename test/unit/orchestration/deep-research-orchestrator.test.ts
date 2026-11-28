@@ -145,7 +145,7 @@ describe('DeepResearchOrchestrator', () => {
       distributeSearchResults: vi.fn().mockResolvedValue(undefined),
       runResearchers: vi.fn().mockResolvedValue(undefined),
       runSearchBurst: vi.fn().mockResolvedValue([]),
-      storeLinkDescriptions: vi.fn().mockResolvedValue(undefined),
+      storeSynthesisDescriptions: vi.fn().mockResolvedValue(undefined),
       cleanupResearchServices: vi.fn().mockResolvedValue(undefined),
     };
 
@@ -1227,6 +1227,28 @@ describe('DeepResearchOrchestrator', () => {
     expect(onComplete).toHaveBeenCalledWith('Final answer');
   });
 
+  it('stores the pre-rewrite synthesis so citations keep their descriptions (issue #25)', async () => {
+    // Deep runs store nothing if the writer reads researcher reports (raw tool
+    // output has no CITED LINKS), and ensureCitedLinks() rebuilds the list with
+    // empty descriptions. The orchestrator must hand BOTH texts to the store,
+    // described first, so the writer can prefer the model-written descriptions.
+    mockPlanningService.updatePlanForRound.mockResolvedValue({ action: 'synthesize', content: 'DESCRIBED REPORT' });
+    mockSynthesisService.ensureCitedLinks.mockImplementation(
+      (_id: string, text: string) => `${text}\nCITED LINKS\n[1] https://example.com`,
+    );
+
+    const orchestrator = new DeepResearchOrchestrator(options);
+    await orchestrator.run();
+
+    expect(mockOrchestrationService.storeSynthesisDescriptions).toHaveBeenCalledWith(
+      options.researchId,
+      ['DESCRIBED REPORT', 'DESCRIBED REPORT\nCITED LINKS\n[1] https://example.com'],
+      expect.any(Number),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
   it('should fire onError when planning throws', async () => {
     const onError = vi.fn();
     const testError = new Error('Planning blew up');
@@ -1287,7 +1309,7 @@ describe('DeepResearchOrchestrator', () => {
     expect(onSynthesisStart).toHaveBeenCalledTimes(1);
   });
 
-  it('on abort mid-round: skips storeLinkDescriptions and passes skipStoreMaintenance to cleanup', async () => {
+  it('on abort mid-round: skips the final-synthesis ingest and passes skipStoreMaintenance to cleanup', async () => {
     // Esc/abort responsiveness: runResearchers returns normally on abort, so the
     // orchestrator must not run the post-round embedding pass, and the finally must
     // not run the (non-signal-aware) FTS rebuild + optimize.
@@ -1300,7 +1322,7 @@ describe('DeepResearchOrchestrator', () => {
     const orchestrator = new DeepResearchOrchestrator(options);
     await expect(orchestrator.run(controller.signal)).rejects.toThrow('Research aborted');
 
-    expect(mockOrchestrationService.storeLinkDescriptions).not.toHaveBeenCalled();
+    expect(mockOrchestrationService.storeSynthesisDescriptions).not.toHaveBeenCalled();
     expect(mockOrchestrationService.cleanupResearchServices).toHaveBeenLastCalledWith(
       undefined,
       options.researchId,
