@@ -114,13 +114,17 @@ export class ProcessLifecycleService implements IProcessLifecycle {
     if (process.platform === 'win32') {
       try {
         const output = await new Promise<string>((resolve, reject) => {
-          const child = execFile(
+          // No child.unref() here: the caller awaits this promise, and unref'ing the
+          // only ref'd handle lets a Bun host (pi-bolt) drain its event loop mid-await
+          // and exit silently with code 0 (issue #26). The timeout option bounds the
+          // child either way, and the callback fires on exit or timeout kill, so the
+          // ref'd child never outlives the promise under Node.
+          execFile(
             'powershell', 
             ['-NoProfile', '-Command', `[Math]::Floor(([DateTimeOffset](Get-Process -Id ${pid} -ErrorAction Stop).StartTime).ToUnixTimeSeconds())`],
             { encoding: 'utf8', timeout: 5000 },
             (err, stdout) => err ? reject(err) : resolve(stdout),
           );
-          child.unref?.();
         });
         if (!output || !output.trim()) return memoize(null);
         const startTime = parseInt(output.trim(), 10);
@@ -153,12 +157,13 @@ export class ProcessLifecycleService implements IProcessLifecycle {
     const run = async (fmt: string): Promise<string | null> => {
       try {
         return await new Promise<string>((resolve, reject) => {
-          const child = execFile(
+          // No child.unref() here: same reason as the win32 branch above (issue #26,
+          // Bun hosts exit silently when an awaited execFile child is unref'd).
+          execFile(
             'ps', ['-o', fmt, '-p', String(pid)],
             { encoding: 'utf8', timeout: 3000 },
             (err, stdout) => err ? reject(err) : resolve(stdout),
           );
-          child.unref?.();
         });
       } catch {
         return null;

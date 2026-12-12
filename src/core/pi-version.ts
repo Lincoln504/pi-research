@@ -189,8 +189,27 @@ export const PI_MIN_VERSION: SemverParts = { major: 0, minor: 99, patch: 0 };
  * shipped models handling. The host still pins `typebox` at `1.3.27`, every
  * imported symbol still resolves, and the full suite passed against it: type-check,
  * eslint, 3513 unit tests, and the integration suites (57 parallel + 103 serial).
+ *
+ * 1.9.0, 1.9.1 and 1.10.0 (verified 2026-12-12 against the installed 1.10.0
+ * host, same day as the devDependency bump to ^1.10.0): the 1.9.0 and 1.9.1
+ * releases declare no breaking changes — they add the codemode `api()` lookup,
+ * `getAllTools()` output schemas, model labels/ranks, Radius and the system
+ * prompt's `model` section, none of which this package registers or reads.
+ * 1.10.0's one breaking change is that codemode's `reachesTools` returns no
+ * tools for namespaces still connecting: it only affects extensions that
+ * register tools late from a `tool_call` handler. This package registers every
+ * tool through `pi.registerTool()` at extension initialization and never reads
+ * `reachesTools`, so it is unaffected; 1.10.0's new `pi.registerPendingNamespace()`
+ * is not needed for the same reason. Verified by diffing the installed
+ * declaration trees of all three packages (1.8.0 baseline against 1.10.0):
+ * the extension surface reorganizes `ProviderModelConfigBase` (the 1.9.0
+ * shared-definition fix) but removes nothing this package imports — all 152
+ * `@earendil-works/*` symbols still resolve — and the host still pins `typebox`
+ * at `1.3.27` in both `pi-ai` and `pi-coding-agent`, so the lockstep rule and
+ * the 0.99.0 floor are unchanged. The full suite passed against it: type-check,
+ * eslint, and the unit suite (see the release changelog for the count).
  */
-export const PI_TESTED_MAX_VERSION: SemverParts = { major: 1, minor: 8, patch: 0 };
+export const PI_TESTED_MAX_VERSION: SemverParts = { major: 1, minor: 10, patch: 0 };
 
 export type PiCompatibilityLevel = 'ok' | 'unparseable' | 'too-old' | 'untested';
 

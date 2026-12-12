@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.28] - 2026-12-12
+
+### Fixed
+
+- **Silent exit under Bun hosts (pi-bolt) on macOS and Windows (#26).** `ProcessLifecycleService.getProcessStartTime()` called `child.unref?.()` on the two `execFile` children whose promises the caller awaits — `powershell` on win32 and `ps` on macOS/BSD. Early in startup no other ref'd handle keeps the event loop alive yet, and unref'ing the only one lets a Bun host drain its loop mid-`await` and terminate silently with exit code 0 and no output: `pi-bolt --help` printed 0 bytes instead of its full help text. Both `unref()` calls are removed. The calls are bounded by explicit `timeout` options (5000 ms win32, 3000 ms POSIX) and the callback fires on child exit or timeout kill, so under Node a ref'd child never outlives the awaited promise. Linux reads `/proc/{pid}/stat` and spawns nothing, so it was never affected.
+
+### Security
+
+- **The five moderate production advisories disclosed since 1.7.27 are fixed; `npm audit` is 0 on the full tree and on `--omit=dev` again.**
+  - `css-what` (GHSA-4x64-245j-54h4 scope-escape/CSS injection, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff parser and serializer stack exhaustion on deeply nested selectors) reached the production tree through `node-html-markdown` → `node-html-parser` → `css-select`. The fixes land in css-what 8.1.0, and no patched 6.x exists inside the `^6.1.0` range css-select 5.2.2 declares, so an npm override pins `css-what` to `^8.1.0`. css-select consumes it through `require()`, and css-what 8.1.0 is ESM without top-level await, which `require(ESM)` has carried since Node 22.12 — above this package's 22.22.2 engine floor. Verified end to end on Node 25 and on Bun 1.3.9, the pi-bolt runtime: selector parse/stringify round-trips and a full `node-html-markdown` conversion.
+  - `protobufjs` (GHSA-vr58-973w-rrxh unbounded recursion in `Any.fromObject`, GHSA-85hq-9rm8-3w8q malformed input decoded across field and message boundaries) reached the tree through `onnxruntime-web` (`@huggingface/transformers`, optional) and `@google/genai` (dev). The fixes land in 7.6.6, so an override pins `protobufjs` to `^7.6.6` — a patch bump with an identical dependency set, no major-version risk. onnxruntime-web's generated ONNX schema uses only `Reader`, `Writer`, `util` and `roots` from the minimal runtime, all present in 7.6.6; the module loads and registers its message types.
+
+### Changed
+
+- **pi 1.9.x and 1.10.0 support.** The tested ceiling moves from 1.8.0 to 1.10.0 and the `@earendil-works/*` devDependencies move to `^1.10.0` (the peer range `>=0.99.0 <2` is unchanged). 1.9.0 and 1.9.1 declare no breaking changes: they add the codemode `api()` lookup, `getAllTools()` output schemas, model labels and ranks, Radius, and the system prompt's `model` section, none of which this package registers or reads. 1.10.0's one breaking change — codemode's `reachesTools` returning no tools for namespaces still connecting — only affects extensions that register tools late from a `tool_call` handler; this package registers every tool through `pi.registerTool()` at extension initialization and never reads `reachesTools`, so its new `pi.registerPendingNamespace()` is not needed here. Verified by diffing the installed declaration trees of all three packages (1.8.0 baseline against 1.10.0): the extension surface reorganizes `ProviderModelConfigBase` (1.9.0's shared-definition fix) but removes nothing this package imports — all 152 `@earendil-works/*` symbols still resolve — and the host still pins `typebox` at `1.3.27` in both `pi-ai` and `pi-coding-agent`, so the lockstep rule and the 0.99.0 floor are unchanged. The full suite passed against 1.10.0: all four type-checks, eslint, dependency-cruiser, 3513 unit tests, and the integration suites.
+
+### Dependencies
+
+- `impit` 0.14.9 → 0.14.10. Dev patch bumps: `vite` 8.4.2, `eslint` 10.17.0, `@typescript-eslint` 8.75.0.
+- **Deliberately held, re-verified today:** `playwright-core` stays 1.62.1 because camoufox is still 0.5.9 with `playwright-core: "<1.63"` (0.5.10 remains beta-only, `next` tag); `typebox` stays 1.3.27 because host pi 1.10.0 still pins it; `jsdom` stays 30 because 31.2.0's engines (`^22.22.2 || ^24.15.0 || >=26.0.0`) still exclude Node 25.
+
 ## [1.7.27] - 2026-12-06
 
 ### Changed
