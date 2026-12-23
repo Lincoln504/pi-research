@@ -77,7 +77,9 @@ Re-examine every exception entry when any of these happens:
 ## Current exceptions and their reinvestigation checklists
 
 None. The audit gate runs with an empty allowlist: `npm audit --omit=dev` reports zero
-vulnerabilities in this repository's tree as of 2026-10-01. Scope, stated plainly because the
+vulnerabilities in this repository's tree as of 2026-12-23 (new domutils/css-select/node-html-parser,
+parse5 and semver advisories were fixed with `overrides` rather than allowlisted; see 1.7.29 in
+docs/CHANGELOG.md). Scope, stated plainly because the
 section at the bottom of this file depends on it: the gate audits the tree rooted HERE, where the
 `overrides` in `package.json` apply. It says nothing about the tree a consumer resolves. When
 triaging a consumer-reported advisory, do not treat a green gate as evidence that consumers are

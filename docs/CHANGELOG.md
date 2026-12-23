@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.29] - 2026-12-23
+
+### Fixed
+
+- **Idle-timeout browser-pool shutdown no longer exits the pi host with `write EPIPE`.** The host crashed on 2026-12-23, 1.4 s after `[Scheduler] Browser pool idle timeout reached`, with an uncaught EPIPE from poolifier's `destroyWorkerNode()` → `Worker.disconnect()` (crash record in `~/.pi/agent/crashes.json`, version 1.10.0). Mechanism: `cluster.Worker.disconnect()` writes on a worker pipe whose remote end the OS had already closed; `child_process._send` schedules the EPIPE as an `'error'` on the ChildProcess, Node's cluster listener re-emits it on the cluster.Worker, and poolifier 6.1.2's once-`error` handler then runs `this.emitter?.emit('error', t)` on its `EventEmitterAsyncResource` with no listener registered. Node throws an `'error'` event that has no listener, so a benign teardown IPC error became an uncaughtException. The existing worker and process guards cannot intercept it because Node's cluster listener is registered before them and poolifier's handler runs inside that dispatch. `WorkerPoolManager` now installs an `'error'` listener on `pool.emitter` (`guardPoolEmitter`, `src/infrastructure/browser/thread-worker-lifecycle.ts`) that absorbs the re-emit; pool health accounting stays in the pool's `errorHandler` option. Reproduced deterministically with a real poolifier `FixedClusterPool` (a worker SIGKILLed while the master event loop is blocked yields the same EPIPE and exit; the listener absorbs it).
+- **The SDK and CLI release their `ModelRuntime`.** `disposeModelRegistry()` (`src/core/llm/model-registry-factory.ts`) calls pi 1.11's `ModelRuntime.dispose()` (feature-detected for older hosts), settling credential writes and stopping catalog refreshes. `shutdownResearchSDK()` disposes the runtime after services are torn down, and the CLI's pre-flight credential check disposes the runtime it built to read the catalog.
+
+### Added
+
+- **Research-run LLM spend is reported to the host session through `pi.appendUsage()`.** The coordinator, researcher, synthesis and knowledge-search calls run in separate SDK sessions, so the host footer and `/session` totals never saw them. A run-scoped usage attribution sink (`src/utils/llm-usage.ts`) collects every `recordLlmUsage()` call and aggregates it per provider/model, and the research tool hands the records to `pi.appendUsage({ kind: 'research', … })` once per run (feature-detected: hosts before pi 1.8 skip it). One usage entry per model per run, not one per call.
+- **A hidden `research_knowledge_search` tool now explains itself when called directly.** With `KNOWLEDGE_STORE_MODE=none` the tool is registered hidden; on pi 1.11+ the `research` tool's `ToolDefinition.directCallError` answers a direct call with the reason and how to enable it (`/research-config` or `~/.pi/research/config.env`), instead of a bare `Tool research_knowledge_search not found`. Older hosts ignore the field.
+
+### Changed
+
+- **pi 1.11.0 support.** The tested ceiling moves from 1.10.0 to 1.11.0 and the `@earendil-works/*` devDependencies move to `^1.11.0` (the peer range `>=0.99.0 <2` is unchanged). 1.11.0 declares no breaking changes. It adds `ToolDefinition.directCallError`, `Provider.getDefaultModelId`, `Provider.chatApis`/`classifierApis`/`imageApis`, `ModelRuntime.dispose()`, and decision/image model entries in `models.json`; the first and `ModelRuntime.dispose()` are adopted here. `@earendil-works/pi-ai` internally replaces `api/strict-tool-limits` with `api/strict-tool-rejections` and changes `requiresToolCallId` to take a `Model` instead of its id string; this package imports neither. Every imported symbol still resolves, the host still pins `typebox` at `1.3.27`, and the full suite passed against 1.11.0.
+
+### Security
+
+- **Production and full-tree `npm audit` are 0 again.** The new advisories reached the production tree through the JS HTML-to-markdown fallback and optional/transitive dependencies. Overrides now pin `node-html-parser ^9.0.23` (brings `css-select` 7.0.0 → `domutils` 4.1.2, fixing the domutils/css-select/node-html-parser/node-html-markdown chain; `node-html-markdown` 2.0.0 converts with the v9 parser API, verified by its tests), `parse5 ^8.1.1` (GHSA-wp8c-jm64-5g84) and `semver ^7.8.6` (GHSA-rfgr-cjwv-66j6).
+
+### Dependencies
+
+- `impit` 0.14.10 → 0.14.12, `@typescript-eslint/*` 8.75.0 → 8.77.0, `vite` 8.4.2 → 8.4.5, `dependency-cruiser` 18.9.0 → 18.9.1, pi devDependencies → ^1.11.0, native type-check TypeScript 7.0.2 → 7.1.2.
+- **Deliberately held, re-verified today:** `camoufox` stays 0.5.9 because 0.5.11 is the Camoucat rename shim (deprecated by npm) pulling `camoucat` 0.5.12 → `camoucore` 0.8.3, which pins `@modelcontextprotocol/sdk` 1.30.0 and `zod` 3.25.76 exact, both of which now carry high advisories (`@modelcontextprotocol/sdk` <=1.31.0, `zod` <4.6.6); the fixed releases exist (sdk 1.32.3, zod 4.6.7) but are a major-version override of camoucore's pinned dependencies, and camoucat 0.5.13 is beta-only, so there is no clean upgrade yet. `playwright-core` stays 1.62.1 because camoucat (and camoufox 0.5.11) still declares `playwright-core: "<1.63"`; `typebox` stays 1.3.27 because host pi 1.11.0 still pins it; `jsdom` stays 30 because 31's engines still exclude Node 25.
+
 ## [1.7.28] - 2026-12-12
 
 ### Fixed

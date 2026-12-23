@@ -14,7 +14,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, EventEmitterAsyncResource } from 'node:events';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -36,6 +36,7 @@ vi.mock('node:cluster', () => ({
 import {
     setupIpcErrorHandler,
     setupMasterIpcErrorHandler,
+    guardPoolEmitter,
     guardWorkerEmitReemit,
     markWorkerBootstrap,
     __resetMasterIpcGuardForTests,
@@ -149,6 +150,32 @@ describe('thread-worker-lifecycle IPC guards', () => {
             // Patch deliberately NOT installed.
             const w = new (clusterMock.Worker)();
             expect(() => w.emit('error', makeErr('x', 'ERR_IPC_CHANNEL_CLOSED'))).toThrow();
+        });
+    });
+
+    describe('poolifier pool-emitter error sink (2026-12-23 EPIPE crash)', () => {
+        it('absorbs poolifier\'s re-emit chain that an unguarded EventEmitterAsyncResource throws', () => {
+            const emitter = new EventEmitterAsyncResource({ name: 'poolifier:test' });
+            const err = makeErr('write EPIPE', 'EPIPE');
+
+            // poolifier 6.1.2's worker once-error handler does `emitter.emit('error', t)`
+            // with no listener check; Node throws the error back out of the emit.
+            expect(() => emitter.emit('error', err)).toThrow('write EPIPE');
+
+            guardPoolEmitter(emitter);
+            expect(() => emitter.emit('error', err)).not.toThrow();
+        });
+
+        it('handles a non-benign pool error without throwing (pool errorHandler owns accounting)', () => {
+            const emitter = new EventEmitterAsyncResource({ name: 'poolifier:test' });
+            guardPoolEmitter(emitter);
+            expect(() => emitter.emit('error', makeErr('boom'))).not.toThrow();
+        });
+
+        it('is a no-op for a missing emitter or one without on()', () => {
+            expect(() => guardPoolEmitter(undefined)).not.toThrow();
+            expect(() => guardPoolEmitter(null)).not.toThrow();
+            expect(() => guardPoolEmitter({} as any)).not.toThrow();
         });
     });
 

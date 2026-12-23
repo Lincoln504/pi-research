@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtempSync, rmSync, existsSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { buildModelRegistry, getRuntimeForRegistry } from '../../src/core/llm/model-registry-factory.ts';
+import { buildModelRegistry, disposeModelRegistry, getRuntimeForRegistry } from '../../src/core/llm/model-registry-factory.ts';
 
 /**
  * Hermetic via PI_CODING_AGENT_DIR (pi's getAgentDir() env override) pointed at
@@ -59,6 +59,26 @@ describe('buildModelRegistry — pi 0.80.8+ ModelRuntime migration', () => {
     // createAgentSession falls back to the host's default runtime.
     expect(getRuntimeForRegistry({ getAvailable: () => [] })).toBeUndefined();
     expect(getRuntimeForRegistry(undefined)).toBeUndefined();
+  });
+
+  it('disposes the backing runtime (pi 1.11 ModelRuntime.dispose) and forgets the registry', async () => {
+    const registry = await buildModelRegistry('sk-test-not-a-real-key', 'openai');
+    const runtime = getRuntimeForRegistry(registry)!;
+    const disposeSpy = vi.spyOn(runtime as unknown as { dispose: () => Promise<void> }, 'dispose');
+
+    await disposeModelRegistry(registry);
+    expect(disposeSpy).toHaveBeenCalledTimes(1);
+    // Detached: a second call and getRuntimeForRegistry are both no-ops.
+    await disposeModelRegistry(registry);
+    expect(disposeSpy).toHaveBeenCalledTimes(1);
+    expect(getRuntimeForRegistry(registry)).toBeUndefined();
+    disposeSpy.mockRestore();
+  });
+
+  it('leaves a foreign registry (the pi host registry) untouched', async () => {
+    const foreign = { getAvailable: () => [] };
+    await expect(disposeModelRegistry(foreign)).resolves.toBeUndefined();
+    await expect(disposeModelRegistry(undefined)).resolves.toBeUndefined();
   });
 
   it('still reads an EXISTING auth.json without creating anything new', async () => {

@@ -80,6 +80,8 @@ const poolRegistry = vi.hoisted(() => ({ instances: [] as any[] }));
 vi.mock('poolifier', () => {
 
   function FixedClusterPool(this: any, _size: number, _path: string, opts?: unknown) {
+    const { EventEmitter } = require('node:events');
+    this.emitter = new EventEmitter();
     this.execute = vi.fn().mockResolvedValue({});
     this.destroy = vi.fn().mockResolvedValue(undefined);
     this.opts = opts; // recorded so tests can assert what the pool was built with
@@ -368,6 +370,16 @@ describe('WorkerPoolManager', () => {
       expect(process.env['PI_PROCESS_EXITING']).toBeUndefined();
       opts.exitHandler(1);
       expect((m as any).consecutiveErrors).toBe(1);
+    });
+  });
+
+  describe('poolifier pool-emitter error sink', () => {
+    it('attaches an error listener to the pool emitter, absorbing the re-emit that crashed the host', async () => {
+      await manager.ensurePool();
+      const pool = poolRegistry.instances.at(-1)!;
+      expect(pool.emitter.listenerCount('error')).toBeGreaterThanOrEqual(1);
+      const err = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+      expect(() => pool.emitter.emit('error', err)).not.toThrow();
     });
   });
 

@@ -65,6 +65,38 @@ export function isBenignClusterIpcError(err: unknown): boolean {
   return /\b(EPIPE|ECONNRESET)\b/.test(msg) || /channel closed/i.test(msg);
 }
 
+/**
+ * Absorb poolifier's pool-level `error` emissions on its EventEmitterAsyncResource.
+ *
+ * poolifier 6.1.2 emits `PoolEvents.error` on `pool.emitter` without checking for
+ * listeners: its worker once-`error` handler runs `this.emitter?.emit('error', t)`
+ * from inside the cluster.Worker error dispatch, and `destroy()` does the same in
+ * a catch. Node's EventEmitter throws an `'error'` event that has no listener, so
+ * the original worker IPC error is rethrown as an uncaughtException. Observed on
+ * 2026-12-23: idle-timeout pool shutdown called `worker.disconnect()` on a worker
+ * whose pipe was already closed -> `write EPIPE` -> poolifier's listener re-emitted
+ * it on a listener-less pool emitter -> pi exited.
+ *
+ * The per-worker guards below cannot stop that chain: Node's cluster.Worker error
+ * listener is registered in the Worker constructor (before ours) and poolifier's
+ * listener runs synchronously inside it. A listener on the pool emitter is the
+ * only place that absorbs the re-emit. It does not count the error as a health
+ * fault — the pool's own errorHandler already owns healthy/unhealthy accounting.
+ */
+export function guardPoolEmitter(
+  emitter: { on?: (event: 'error', listener: (err: unknown) => void) => unknown } | undefined | null,
+): void {
+  if (!emitter || typeof emitter.on !== 'function') return;
+  emitter.on('error', (err: unknown) => {
+    const e = err as { code?: string; message?: string; stack?: string } | undefined;
+    if (isBenignClusterIpcError(err)) {
+      logToDebugFile('DEBUG', `[Master] Swallowed benign poolifier pool error: ${e?.code || e?.message}`);
+      return;
+    }
+    logToDebugFile('WARN', `[Master] Poolifier pool error (non-IPC): ${e?.stack || e?.message || err}`);
+  });
+}
+
 let masterIpcGuardInstalled = false;
 
 /**

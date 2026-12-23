@@ -11,10 +11,116 @@
  * counted nothing at all) silently under-reported cost. Route every call site here.
  */
 
-import type { Api, Model } from '@earendil-works/pi-ai';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { Api, Model, Usage } from '@earendil-works/pi-ai';
 import { extractUsage, type TokenUsage } from '../types/llm.ts';
 import { logger } from '../logger.ts';
 import { metrics } from './metrics.ts';
+
+/** One model's summed usage inside an attributed run, ready for `pi.appendUsage()`. */
+export interface AttributedUsageRecord {
+  provider: string;
+  model: string;
+  usage: Usage;
+}
+
+/** Sink that receives each billed call in an attributed run (see {@link runWithUsageAttribution}). */
+export interface UsageAttributionSink {
+  add(model: Model<Api>, usage: Usage): void;
+}
+
+const usageAttributionStorage = new AsyncLocalStorage<UsageAttributionSink>();
+
+/**
+ * Run `fn` with every {@link recordLlmUsage} call in its async scope handed to
+ * `sink`. Used by the extension's research tool to attribute inner LLM spend
+ * (planning, researchers, synthesis) to the host session through
+ * `pi.appendUsage()`, which the host's footer and `/session` totals otherwise
+ * never see because those calls happen in separate SDK sessions.
+ */
+export function runWithUsageAttribution<T>(sink: UsageAttributionSink, fn: () => T): T {
+  return usageAttributionStorage.run(sink, fn);
+}
+
+function addUsageInto(target: Usage, add: Usage): void {
+  target.input += add.input;
+  target.output += add.output;
+  target.cacheRead += add.cacheRead;
+  target.cacheWrite += add.cacheWrite;
+  target.totalTokens += add.totalTokens;
+  target.cost.input += add.cost.input;
+  target.cost.output += add.cost.output;
+  target.cost.cacheRead += add.cost.cacheRead;
+  target.cost.cacheWrite += add.cost.cacheWrite;
+  target.cost.total += add.cost.total;
+  if (add.cacheWrite1h !== undefined) target.cacheWrite1h = (target.cacheWrite1h ?? 0) + add.cacheWrite1h;
+  if (add.reasoning !== undefined) target.reasoning = (target.reasoning ?? 0) + add.reasoning;
+  if (add.imageOutput !== undefined) target.imageOutput = (target.imageOutput ?? 0) + add.imageOutput;
+}
+
+function cloneUsage(usage: Usage): Usage {
+  return {
+    input: usage.input,
+    output: usage.output,
+    cacheRead: usage.cacheRead,
+    cacheWrite: usage.cacheWrite,
+    ...(usage.cacheWrite1h !== undefined ? { cacheWrite1h: usage.cacheWrite1h } : {}),
+    ...(usage.reasoning !== undefined ? { reasoning: usage.reasoning } : {}),
+    ...(usage.imageOutput !== undefined ? { imageOutput: usage.imageOutput } : {}),
+    totalTokens: usage.totalTokens,
+    cost: { ...usage.cost },
+  };
+}
+
+/**
+ * Aggregate attributed usage per provider/model so a research run appends one
+ * usage entry per model instead of one per LLM call (a deep run makes hundreds).
+ */
+export function createUsageAccumulator(): UsageAttributionSink & { entries(): AttributedUsageRecord[] } {
+  const byKey = new Map<string, AttributedUsageRecord>();
+  return {
+    add(model, usage) {
+      const provider = model.provider ?? 'unknown';
+      const modelId = model.id ?? 'unknown';
+      const key = `${provider}\u0000${modelId}`;
+      const existing = byKey.get(key);
+      if (!existing) {
+        byKey.set(key, { provider, model: modelId, usage: cloneUsage(usage) });
+        return;
+      }
+      addUsageInto(existing.usage, usage);
+    },
+    entries() {
+      return [...byKey.values()].map((entry) => ({
+        provider: entry.provider,
+        model: entry.model,
+        usage: cloneUsage(entry.usage),
+      }));
+    },
+  };
+}
+
+function toUsage(parsed: Partial<TokenUsage>, cost: number): Usage {
+  const input = parsed.input ?? 0;
+  const output = parsed.output ?? 0;
+  const cacheRead = parsed.cacheRead ?? 0;
+  const cacheWrite = parsed.cacheWrite ?? 0;
+  const reported = parsed.cost;
+  return {
+    input,
+    output,
+    cacheRead,
+    cacheWrite,
+    totalTokens: parsed.totalTokens ?? input + output + cacheRead + cacheWrite,
+    cost: {
+      input: reported?.input ?? 0,
+      output: reported?.output ?? 0,
+      cacheRead: reported?.cacheRead ?? 0,
+      cacheWrite: reported?.cacheWrite ?? 0,
+      total: cost,
+    },
+  };
+}
 
 /** Models already warned about, so the notice fires at most once per model per process. */
 const unpricedModelsWarned = new Set<string>();
@@ -126,6 +232,14 @@ export function recordLlmUsage(
     metrics.increment('llm_cost_total', cost, labels);
     recordCacheTokens(parsed, labels);
     opts.observer?.onTokensConsumed?.(tokens, cost);
+    const attributionSink = usageAttributionStorage.getStore();
+    if (attributionSink) {
+      try {
+        attributionSink.add(model, toUsage(parsed, cost));
+      } catch (err) {
+        logger.debug('[LlmUsage] usage attribution sink threw (ignored):', err);
+      }
+    }
     // Phase-scoped events: coordinator/evaluator call sites label their usage
     // 'coordinator'/'router'/'synthesizer' (see planning-service.ts); route those to the
     // dedicated observer hooks so the TUI coord/eval cost rows and the SDK

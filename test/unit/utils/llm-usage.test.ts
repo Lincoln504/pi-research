@@ -9,7 +9,11 @@
  * usage is a no-op.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { recordLlmUsage } from '../../../src/utils/llm-usage';
+import {
+  recordLlmUsage,
+  runWithUsageAttribution,
+  createUsageAccumulator,
+} from '../../../src/utils/llm-usage';
 import { MetricsRegistry, runWithRunRegistry } from '../../../src/utils/metrics';
 import { sumCounter } from '../../../src/utils/metrics-summary';
 
@@ -232,6 +236,70 @@ describe('recordLlmUsage', () => {
       });
       expect(warn.mock.calls.filter((c) => String(c[0]).includes('price table is all zeros'))).toHaveLength(0);
       warn.mockRestore();
+    });
+  });
+
+  describe('run-scoped usage attribution (pi.appendUsage source)', () => {
+    const modelA = { provider: 'openrouter', id: 'deepseek/deepseek-v4-flash' } as any;
+    const modelB = { provider: 'deepseek', id: 'deepseek-flash' } as any;
+    const raw = (input: number, output: number, cost: number) => ({
+      input, output, totalTokens: input + output,
+      cost: { input: cost * 0.4, output: cost * 0.6, cacheRead: 0, cacheWrite: 0, total: cost },
+    });
+
+    it('sums usage per provider/model into one record each', async () => {
+      const accumulator = createUsageAccumulator();
+      const reg = new MetricsRegistry();
+      await runWithUsageAttribution(accumulator, () => runWithRunRegistry(reg, async () => {
+        recordLlmUsage(modelA, raw(100, 50, 0.01), { component: 'researcher' });
+        recordLlmUsage(modelA, raw(200, 100, 0.02), { component: 'researcher' });
+        recordLlmUsage(modelB, raw(10, 5, 0.001), { component: 'coordinator' });
+      }));
+
+      const entries = accumulator.entries();
+      expect(entries).toHaveLength(2);
+      const a = entries.find((e) => e.provider === 'openrouter')!;
+      expect(a.model).toBe('deepseek/deepseek-v4-flash');
+      expect(a.usage).toMatchObject({
+        input: 300, output: 150, cacheRead: 0, cacheWrite: 0, totalTokens: 450,
+      });
+      expect(a.usage.cost.total).toBeCloseTo(0.03, 6);
+      expect(a.usage.cost.input).toBeCloseTo(0.012, 6);
+      const b = entries.find((e) => e.provider === 'deepseek')!;
+      expect(b.usage.input).toBe(10);
+    });
+
+    it('propagates through awaited continuations and ignores zero usage', async () => {
+      const accumulator = createUsageAccumulator();
+      await runWithUsageAttribution(accumulator, async () => {
+        recordLlmUsage(modelA, { input: 0, output: 0, totalTokens: 0, cost: { total: 0 } }, { component: 'researcher' });
+        await new Promise((r) => setTimeout(r, 1));
+        recordLlmUsage(modelA, raw(5, 5, 0.002), { component: 'researcher' });
+      });
+      const entries = accumulator.entries();
+      expect(entries).toHaveLength(1);
+      expect(entries[0]!.usage.totalTokens).toBe(10);
+    });
+
+    it('is absent outside runWithUsageAttribution (no cross-run leakage)', () => {
+      const accumulator = createUsageAccumulator();
+      const reg = new MetricsRegistry();
+      recordLlmUsage(modelA, raw(1, 1, 0.001), { component: 'researcher' });
+      expect(accumulator.entries()).toEqual([]);
+      void reg;
+    });
+
+    it('a throwing sink never breaks recordLlmUsage', () => {
+      const reg = new MetricsRegistry();
+      const sink = { add() { throw new Error('sink boom'); } };
+      let out: { tokens: number; cost: number } | undefined;
+      // A run registry is not required for the call to record; use one to keep
+      // the metrics side identical to production.
+      runWithUsageAttribution(sink, () => {
+        out = recordLlmUsage(modelA, raw(10, 5, 0.001), { component: 'researcher' });
+      });
+      expect(out).toEqual({ tokens: 15, cost: 0.001 });
+      expect(reg.getSnapshot().counters).toEqual({});
     });
   });
 });

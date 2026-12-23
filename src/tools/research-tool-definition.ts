@@ -25,6 +25,11 @@ import { tryGetServiceContainerFromCtx, getService } from '../core/service-regis
 import { ServiceNames } from '../core/service-interfaces.ts';
 import type { IResearchOrchestration, IResearchSynthesisService } from '../core/service-interfaces.ts';
 import { metrics, MetricsRegistry, runWithRunRegistry } from '../utils/metrics.ts';
+import {
+  createUsageAccumulator,
+  runWithUsageAttribution,
+  type AttributedUsageRecord,
+} from '../utils/llm-usage.ts';
 import { createResearchRunId, logger, createLogger, isVerboseFromEnv, runWithLogger } from '../logger.ts';
 import { redactSecrets } from '../utils/log-utils.ts';
 import { exportResearchReport, appendExportMessage } from '../utils/research-export.ts';
@@ -90,10 +95,21 @@ function appendResearchSummary(
   return result + `\n\n---\n\n${summary}`;
 }
 
+export interface ResearchToolOptions {
+  /**
+   * Called once per run that billed at least one LLM call, with one aggregated
+   * record per provider/model. The extension host wires this to
+   * `pi.appendUsage()` so the session footer and `/session` totals include the
+   * coordinator, researcher and synthesis spend (those LLM calls run in
+   * separate SDK sessions the host never sees).
+   */
+  onRunUsage?: (records: AttributedUsageRecord[]) => void;
+}
+
 /**
  * Create the research tool definition
  */
-export function createResearchTool(iface?: ConfigInterface): ToolDefinition {
+export function createResearchTool(iface?: ConfigInterface, options: ResearchToolOptions = {}): ToolDefinition {
   // Quick-mode (depth 0) visibility is resolved ONCE, at tool-creation time,
   // from the launching directory's config: tool schemas are session-static, so
   // a mid-session QUICK_RESEARCH toggle takes effect on the next session. When
@@ -320,9 +336,22 @@ export function createResearchTool(iface?: ConfigInterface): ToolDefinition {
       const runRegistry = new MetricsRegistry();
       const runStartedAt = Date.now();
       metrics.increment('session_runs_started_total');
+      const usageAccumulator = createUsageAccumulator();
+      let usageReported = false;
+      const reportRunUsage = (): void => {
+        if (usageReported) return;
+        usageReported = true;
+        const records = usageAccumulator.entries();
+        if (records.length === 0) return;
+        try {
+          options.onRunUsage?.(records);
+        } catch (err) {
+          logger.debug('[research] onRunUsage hook threw (ignored):', err);
+        }
+      };
 
       try {
-        const researchRunResult = await runWithRunRegistry<{ result: string; tokens: number; researchId: string; cancelled: boolean }>(runRegistry, () =>
+        const researchRunResult = await runWithUsageAttribution(usageAccumulator, () => runWithRunRegistry<{ result: string; tokens: number; researchId: string; cancelled: boolean }>(runRegistry, () =>
           logger.runCapturingStderr(async () => {
           const config = getConfig(ctx.cwd, iface);
           validateConfig(config);
@@ -526,7 +555,7 @@ export function createResearchTool(iface?: ConfigInterface): ToolDefinition {
             }
           }));
           return researchRunResult;
-        }));  // end runCapturingStderr / runWithRunRegistry
+        })));  // end runCapturingStderr / runWithRunRegistry
 
         // Snapshot the run registry. Both branches that produce researchRunResult
         // (the success path above and its inner catch) can represent a cancelled
@@ -598,6 +627,9 @@ export function createResearchTool(iface?: ConfigInterface): ToolDefinition {
         logger.error('[research] run failed', error);
         return { content: [{ type: 'text', text: `Research failed: ${redactSecrets(String(error))}` }], details: {} };
       } finally {
+        // Report the run's inner LLM spend exactly once on every exit path
+        // (success, cancellation, error before teardown).
+        reportRunUsage();
         // Guarantees panel teardown even when the run fails before the inner
         // research loop is reached (e.g. health-check failure), where the inner
         // finally never executes. Idempotent: a no-op if teardown already ran.

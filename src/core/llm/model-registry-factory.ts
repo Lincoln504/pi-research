@@ -204,6 +204,24 @@ export function getRuntimeForRegistry(registry: unknown): ModelRuntime | undefin
 }
 
 /**
+ * Dispose the ModelRuntime behind a registry this factory built (pi 1.11+
+ * `ModelRuntime.dispose()`), detaching it from the WeakMap first so a repeated
+ * call is a no-op. Safe on older hosts: a runtime without `dispose` is simply
+ * forgotten. Returns without doing anything for a foreign registry (the pi
+ * host's own registry is owned by the host and must never be disposed here).
+ */
+export async function disposeModelRegistry(registry: unknown): Promise<void> {
+  if (!(registry instanceof Object)) return;
+  const runtime = registryRuntimes.get(registry as ModelRegistry);
+  if (!runtime) return;
+  registryRuntimes.delete(registry as ModelRegistry);
+  const disposable = runtime as unknown as { dispose?: () => Promise<void> | void };
+  if (typeof disposable.dispose === 'function') {
+    await disposable.dispose();
+  }
+}
+
+/**
  * Construct a minimal Model object directly from provider + modelId + apiKey.
  *
  * Used when the user provides credentials but has no pi config directory

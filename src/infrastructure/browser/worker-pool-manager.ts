@@ -18,7 +18,7 @@ import { ensureBrowserCacheDir, getBrowserEnv, getBrowserProfileDir, getMaxWorke
 import { ensureBrowserInstalled } from './ensure-browser.ts';
 import { cleanupStaleProfiles } from './cleanup-utils.ts';
 import { cleanupOrphanedCamoufoxProcesses } from './browser-cleanup.ts';
-import { setupMasterIpcErrorHandler, isBenignClusterIpcError } from './thread-worker-lifecycle.ts';
+import { setupMasterIpcErrorHandler, guardPoolEmitter, isBenignClusterIpcError } from './thread-worker-lifecycle.ts';
 import { ServiceLifecycle, type IService } from '../../core/service-registry.ts';
 import { raceWithDeadline } from '../../utils/safe-unref.ts';
 import { ServiceNames } from '../../core/interfaces/service-names.ts';
@@ -364,6 +364,12 @@ export class WorkerPoolManager implements IService {
                     },
                     ...buildWorkerPoolOptions(config || getConfig()),
                 });
+                // poolifier emits PoolEvents.error on pool.emitter with no listener check
+                // (its worker once-error handler runs inside the cluster.Worker error
+                // dispatch). A listener-less EventEmitter throws, turning a benign
+                // teardown EPIPE into an uncaughtException that exits the host. Absorb
+                // the re-emit; error accounting stays in errorHandler above.
+                guardPoolEmitter(this.pool.emitter);
 
                 // Secondary race check: if a shutdown() was called concurrent with
                 // the async pool construction above (between the early check and

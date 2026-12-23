@@ -3,7 +3,7 @@
 // Level 3 = Error, 4 = Fatal.
 process.env['ORT_LOGGING_LEVEL'] = '3';
 
-import type { ExtensionAPI, ToolDefinition, AgentToolResult, ExtensionContext, SessionShutdownEvent, SessionBeforeCompactEvent, SessionCompactEvent, InputEvent, SessionStartEvent, BeforeAgentStartEvent, AfterProviderResponseEvent } from '@earendil-works/pi-coding-agent';
+import type { ExtensionAPI, ToolDefinition, ToolLoadout, AgentToolResult, ExtensionContext, SessionShutdownEvent, SessionBeforeCompactEvent, SessionCompactEvent, InputEvent, SessionStartEvent, BeforeAgentStartEvent, AfterProviderResponseEvent } from '@earendil-works/pi-coding-agent';
 import type { ExtendedExtensionContext } from './types/extension-context.ts';
 import { VERSION as PI_VERSION } from '@earendil-works/pi-coding-agent';
 import { Key } from '@earendil-works/pi-tui';
@@ -314,8 +314,50 @@ export default async function (pi: ExtensionAPI) {
     logger.debug(`[pi-research] compaction complete: reason=${event.reason} willRetry=${event.willRetry}`);
   });
 
-  // Create and register the research tool
-  const researchTool: ToolDefinition = createResearchTool('pi');
+  // Create and register the research tool.
+  //
+  // pi 1.8+ `pi.appendUsage()` lets an extension add model usage the host session
+  // does not carry: the coordinator, researcher and synthesis LLM calls run in
+  // separate SDK sessions, so without this the footer/session cost omits them.
+  // One record per provider/model per run (the accumulator sums every call).
+  // Feature-detected because the peer range still admits pre-1.8 hosts.
+  //
+  // pi 1.11+ `ToolDefinition.directCallError` answers a model's direct call of a
+  // tool the turn does not have. When KNOWLEDGE_STORE_MODE is 'none' the
+  // knowledge-search tool is registered hidden, so its direct call would be a
+  // bare "Tool research_knowledge_search not found"; the research tool is active
+  // and explains how to enable it instead. Older hosts ignore the field.
+  const researchTool: ToolDefinition = {
+    ...createResearchTool('pi', {
+      onRunUsage: (records) => {
+        const appendUsage = (pi as { appendUsage?: (record: unknown) => void }).appendUsage;
+        if (typeof appendUsage !== 'function') return;
+        for (const record of records) {
+          try {
+            appendUsage.call(pi, {
+              kind: 'research',
+              provider: record.provider,
+              model: record.model,
+              usage: record.usage,
+              note: 'pi-research run',
+            });
+          } catch (err) {
+            logger.debug('[pi-research] appendUsage failed (ignored):', err);
+          }
+        }
+      },
+    }),
+    directCallError: (toolName: string, loadout: ToolLoadout): string | undefined => {
+      if (toolName !== 'research_knowledge_search') return undefined;
+      if (loadout.declared.some((t) => t.name === 'research_knowledge_search')) return undefined;
+      const mode = getConfig(process.cwd(), 'pi').KNOWLEDGE_STORE_MODE;
+      return (
+        `research_knowledge_search is hidden in this session because KNOWLEDGE_STORE_MODE is "${mode}". ` +
+        'Enable it with /research-config or by setting KNOWLEDGE_STORE_MODE in ~/.pi/research/config.env; ' +
+        'the change takes effect on the next prompt.'
+      );
+    },
+  };
   pi.registerTool(researchTool);
 
   // Session-static snapshot of the quick-mode gate, taken at the SAME moment the

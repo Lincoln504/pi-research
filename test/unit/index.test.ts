@@ -7,7 +7,7 @@ import * as path from 'node:path';
 const mockExecute = vi.fn<() => Promise<{ content: Array<{ type: 'text'; text: string }>; details: Record<string, unknown> }>>();
 
 const mocks = vi.hoisted(() => ({
-  createResearchTool: vi.fn(() => ({
+  createResearchTool: vi.fn((_iface?: unknown, _options?: unknown) => ({
     name: 'research',
     execute: mockExecute,
     description: 'Perform web/internet research using an internal multi-source system.',
@@ -84,6 +84,7 @@ function createPiMock() {
       registerShortcut: vi.fn(),
       sendUserMessage: vi.fn(),
       sendMessage: vi.fn(),
+      appendUsage: vi.fn(),
     },
   };
 }
@@ -146,6 +147,69 @@ describe('extension entrypoint', () => {
     expect(pi.registerTool).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'research', execute: expect.any(Function) }),
     );
+  });
+
+  describe('pi 1.11 directCallError for the hidden knowledge-search tool', () => {
+    const KEY = 'PI_RESEARCH_KNOWLEDGE_STORE_MODE';
+    afterEach(async () => {
+      delete process.env[KEY];
+      const { resetConfig } = await import('../../src/config.ts');
+      resetConfig();
+    });
+
+    it('explains how to enable research_knowledge_search when it is hidden', async () => {
+      process.env[KEY] = 'none';
+      const { resetConfig } = await import('../../src/config.ts');
+      resetConfig();
+      const { pi } = createPiMock();
+      await activate(pi as any);
+
+      const research = pi.registerTool.mock.calls.map((c: any[]) => c[0]).find((t: any) => t.name === 'research');
+      expect(typeof research.directCallError).toBe('function');
+      const msg = research.directCallError('research_knowledge_search', {
+        declared: [{ name: 'research' }],
+        callable: [],
+        registered: [],
+        getExposure: () => 'hidden',
+        getNamespace: () => undefined,
+        getPromptGuidelines: () => [],
+      });
+      expect(msg).toContain('/research-config');
+      expect(msg).toContain('KNOWLEDGE_STORE_MODE');
+      // Undefined for other missing tools and for a tool already declared this turn.
+      expect(research.directCallError('something_else', { declared: [{ name: 'research' }], callable: [], registered: [], getExposure: () => undefined, getNamespace: () => undefined, getPromptGuidelines: () => [] })).toBeUndefined();
+      expect(research.directCallError('research_knowledge_search', { declared: [{ name: 'research_knowledge_search' }], callable: [], registered: [], getExposure: () => 'direct', getNamespace: () => undefined, getPromptGuidelines: () => [] })).toBeUndefined();
+    });
+  });
+
+  describe('pi.appendUsage wiring for research run spend', () => {
+    it('forwards onRunUsage records to pi.appendUsage with kind research', async () => {
+      const { pi } = createPiMock();
+      await activate(pi as any);
+
+      const options = mocks.createResearchTool.mock.calls[0]?.[1] as { onRunUsage?: (r: unknown[]) => void } | undefined;
+      expect(typeof options?.onRunUsage).toBe('function');
+      options!.onRunUsage!([
+        { provider: 'openrouter', model: 'deepseek/deepseek-v4-flash', usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 3, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.01 } } },
+      ]);
+      expect(pi.appendUsage).toHaveBeenCalledWith({
+        kind: 'research',
+        provider: 'openrouter',
+        model: 'deepseek/deepseek-v4-flash',
+        usage: expect.objectContaining({ totalTokens: 3 }),
+        note: 'pi-research run',
+      });
+    });
+
+    it('is a no-op on hosts without appendUsage (pre-1.8)', async () => {
+      const { pi } = createPiMock();
+      delete (pi as any).appendUsage;
+      await activate(pi as any);
+      const options = mocks.createResearchTool.mock.calls[0]?.[1] as { onRunUsage?: (r: unknown[]) => void } | undefined;
+      expect(() => options!.onRunUsage!([
+        { provider: 'openrouter', model: 'm', usage: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 1, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } },
+      ])).not.toThrow();
+    });
   });
 
   describe('research_knowledge_search exposure (pi 0.99 `exposure`)', () => {

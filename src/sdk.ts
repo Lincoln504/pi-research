@@ -43,7 +43,7 @@ import type { IMetricsSnapshot, RunSummary } from './utils/metrics.ts';
 import { extractRunStats, type ResearchStats } from './utils/metrics-summary.ts';
 import { ErrorTracker, runWithTracker, type ErrorReport } from './utils/error-tracker.ts';
 import { runHealthCheck } from './healthcheck/index.ts';
-import { buildModelRegistry as sharedBuildModelRegistry, resolveModel } from './core/llm/model-registry-factory.ts';
+import { buildModelRegistry as sharedBuildModelRegistry, disposeModelRegistry, resolveModel } from './core/llm/model-registry-factory.ts';
 import { scrapeSingle } from './web-research/web-scraper.ts';
 import { validateInitialLinks } from './utils/url-utils.ts';
 import { validateUrlForSSRF, disposeSsrfSafeFetcher } from './web-research/scraper-utils.ts';
@@ -1049,6 +1049,18 @@ async function _doShutdown(): Promise<void> {
       await resetServiceContainer(globalContainer);
     } catch (err) {
       logger.error('[SDK] Error resetting service container:', err);
+      errors.push(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
+  // Release the ModelRuntime backing the registry (pi 1.11+ dispose(): stops
+  // catalog refreshes/auth resolution and settles credential writes). Runs after
+  // service disposal so no live researcher session still references it.
+  if (globalRegistry) {
+    try {
+      await disposeModelRegistry(globalRegistry);
+    } catch (err) {
+      logger.error('[SDK] Error disposing model runtime:', err);
       errors.push(err instanceof Error ? err : new Error(String(err)));
     }
   }

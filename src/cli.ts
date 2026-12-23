@@ -45,7 +45,7 @@ import { validateInitialLink, MAX_INITIAL_LINKS } from './utils/url-utils.ts';
 import { exportResearchReport, appendExportMessage } from './utils/research-export.ts';
 import { getConfig, getGlobalConfigDir, getGlobalEnvFilePath, getInterfaceEnvFilePath, getStateDir, saveConfig, resetConfig, describeKnowledgeStoreMode, isProjectScopedKey, parseDotEnv } from './config.ts';
 import { getAgentDir } from '@earendil-works/pi-coding-agent';
-import { buildModelRegistry, safeGetAvailable } from './core/llm/model-registry-factory.ts';
+import { buildModelRegistry, disposeModelRegistry, safeGetAvailable } from './core/llm/model-registry-factory.ts';
 import { RESEARCH_TOOL_NAMES } from './constants.ts';
 import { frameUntrustedReport } from './utils/untrusted-notice.ts';
 import { isBrowserAvailable, probeBrowserNativeDeps } from './infrastructure/browser/config.ts';
@@ -398,8 +398,10 @@ function fileExists(p: string): boolean {
  * models.json / env with no auth.json) nor sufficient (auth.json can be `{}`).
  */
 async function piKeysAvailable(piAuthPresent: boolean, provider?: string): Promise<boolean> {
+  let registry: Awaited<ReturnType<typeof buildModelRegistry>> | undefined;
   try {
-    const available = safeGetAvailable(await buildModelRegistry(undefined, undefined));
+    registry = await buildModelRegistry(undefined, undefined);
+    const available = safeGetAvailable(registry);
     if (!provider) return available.length > 0;
     // Provider known (from the configured provider/model-id): keys must exist
     // for THAT provider — a key for some other provider would pass pre-flight
@@ -410,6 +412,9 @@ async function piKeysAvailable(piAuthPresent: boolean, provider?: string): Promi
     // presence: pre-flight must never block a possibly-working setup; the run
     // itself reports the precise error.
     return piAuthPresent;
+  } finally {
+    // Pre-flight only reads the catalog; release the runtime's handles.
+    if (registry) await disposeModelRegistry(registry).catch(() => { /* best-effort */ });
   }
 }
 

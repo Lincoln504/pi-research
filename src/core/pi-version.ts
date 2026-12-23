@@ -208,8 +208,23 @@ export const PI_MIN_VERSION: SemverParts = { major: 0, minor: 99, patch: 0 };
  * at `1.3.27` in both `pi-ai` and `pi-coding-agent`, so the lockstep rule and
  * the 0.99.0 floor are unchanged. The full suite passed against it: type-check,
  * eslint, and the unit suite (see the release changelog for the count).
+ *
+ * 1.11.0 (verified 2026-12-23 against the installed 1.11.0 host, same day as
+ * the devDependency bump to ^1.11.0): 1.11.0 declares no Breaking Changes
+ * section. Its additive extension/API surface is `ToolDefinition.directCallError`
+ * (adopted: the research tool explains the hidden knowledge-search tool),
+ * `Provider.getDefaultModelId`, `Provider.chatApis`/`classifierApis`/`imageApis`,
+ * `ModelRuntime.dispose()` (adopted: SDK shutdown and CLI pre-flight release the
+ * runtime), and decision/image model entries in `models.json` (`type:
+ * "classifier" | "image"`, `classifierModelOverrides`/`imageModelOverrides`).
+ * `@earendil-works/pi-ai` internally replaces `api/strict-tool-limits` with
+ * `api/strict-tool-rejections` and changes `requiresToolCallId` to take the
+ * Model rather than its id string; this package imports neither. Every
+ * `@earendil-works/*` symbol this package imports still resolves, the host still
+ * pins `typebox` at `1.3.27`, and the full suite passed against 1.11.0 (all four
+ * type-checks, eslint, dependency-cruiser, unit and integration suites).
  */
-export const PI_TESTED_MAX_VERSION: SemverParts = { major: 1, minor: 10, patch: 0 };
+export const PI_TESTED_MAX_VERSION: SemverParts = { major: 1, minor: 11, patch: 0 };
 
 export type PiCompatibilityLevel = 'ok' | 'unparseable' | 'too-old' | 'untested';
 
